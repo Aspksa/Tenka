@@ -15,7 +15,7 @@ with tempfile.TemporaryDirectory() as d:
             browser=pw.chromium.launch(executable_path=os.environ.get("CHROMIUM_EXECUTABLE") or None,headless=True,args=["--no-sandbox","--disable-dev-shm-usage"])
             page=browser.new_page(viewport={"width":1440,"height":920});errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
             page.goto(f"http://127.0.0.1:{srv.server_port}/")
-            page.wait_for_selector('[data-node=empress]');page.locator('#chatnav').click();page.wait_for_selector('[data-agent=empress]')
+            page.wait_for_selector('[data-node=empress]');expect(page.locator('header')).to_be_hidden();page.locator('[data-node=empress]').click(force=True);page.wait_for_selector('[data-agent=empress]')
             page.locator("#memtext").fill("Личная запись императрицы")
             page.locator("#memsave").click();page.wait_for_selector(".memorycard")
             page.locator("[data-agent=maid]").click();expect(page.locator('#memlist')).to_contain_text('Память пока пуста')
@@ -33,7 +33,7 @@ with tempfile.TemporaryDirectory() as d:
             assert "1 в работе" in page.locator("#graphstats").inner_text()
             p.gate.set()
             expect(page.locator('.graph-flow')).to_have_count(0)
-            page.locator("#chatnav").click();page.wait_for_selector(".message.assistant");assert len(p.calls)==1
+            page.locator("[data-node=maid]").click(force=True);page.wait_for_selector(".message.assistant");assert len(p.calls)==1
             page.locator("[data-agent=empress]").click();expect(page.locator('#history')).to_contain_text('Начни разговор');assert page.locator(".message").count()==0
             page.locator("[data-agent=maid]").click();page.wait_for_selector(".message.assistant")
             page.locator('#atlasnav').click()
@@ -45,23 +45,24 @@ with tempfile.TemporaryDirectory() as d:
             page.locator(".lessonform button").click()
             expect(page.locator('#inspectbody')).to_contain_text('Проверенный урок Мирай')
             old_box=page.locator('#map').get_attribute('viewBox')
-            page.locator("#zoomin").click();assert page.locator('#map').get_attribute('viewBox')!=old_box
-            page.locator("#resetmap").click();assert page.locator('#map').get_attribute('viewBox')==old_box
-            page.screenshot(path=str(Path(os.getenv("TENKA_SCREENSHOT_DIR",d))/"Tenka-0.3-detail.png"),full_page=True)
+            page.locator("#map").focus();page.keyboard.press("+");assert page.locator('#map').get_attribute('viewBox')!=old_box
+            page.keyboard.press("0");assert page.locator('#map').get_attribute('viewBox')==old_box
+            page.screenshot(path=str(Path(os.getenv("TENKA_SCREENSHOT_DIR",d))/"Tenka-0.4-detail.png"),full_page=True)
             page.locator("#closeinspector").click()
             expect(page.locator("#inspector")).to_be_hidden()
-            page.screenshot(path=str(Path(os.getenv("TENKA_SCREENSHOT_DIR",d))/"Tenka-0.3-desktop.png"),full_page=True)
-            page.locator('[data-branch="maid:lessons"]').click()
+            page.screenshot(path=str(Path(os.getenv("TENKA_SCREENSHOT_DIR",d))/"Tenka-0.4-desktop.png"),full_page=True)
+            page.locator('[data-node="maid:lessons"]').click(force=True)
             expect(page.locator('#inspectbody')).to_contain_text('Проверенный урок Мирай')
             page.locator("#closeinspector").click()
-            page.locator('[data-atlas-agent=maid]').click()
+            page.locator('[data-node=maid]').click(force=True)
             expect(page.locator('#name')).to_have_text('Мирай')
-            page.screenshot(path=str(Path(os.getenv("TENKA_SCREENSHOT_DIR",d))/"Tenka-0.3-chat.png"),full_page=True)
+            page.screenshot(path=str(Path(os.getenv("TENKA_SCREENSHOT_DIR",d))/"Tenka-0.4-chat.png"),full_page=True)
             page.locator("#atlasnav").click()
+            expect(page.locator("header")).to_be_hidden();expect(page.locator(".atlasrail")).to_be_hidden();expect(page.locator("footer")).to_be_hidden();expect(page.locator("#inspector")).to_be_hidden()
             for width in (390,320):
                 page.set_viewport_size({"width":width,"height":844});page.wait_for_timeout(100)
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"),width
-            page.screenshot(path=str(Path(os.getenv("TENKA_SCREENSHOT_DIR",d))/"Tenka-0.3-mobile.png"),full_page=True)
+            page.screenshot(path=str(Path(os.getenv("TENKA_SCREENSHOT_DIR",d))/"Tenka-0.4-mobile.png"),full_page=True)
             assert not errors,errors
             browser.close()
         print("Browser: independent chats, local memories, preview, mock reply, atlas and learned result, 1440/390/320 passed")
