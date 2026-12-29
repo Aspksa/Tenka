@@ -2,6 +2,23 @@
 (()=>{
  const studio=$('novelstudio'), fields={title:$('part-title'),intent:$('part-intent'),body:$('part-body'),summary:$('part-summary'),facts:$('part-facts')};
  let book=null,part=null,list=[],tab='write',dirty=false,timer=null,saving=null,prepared=null,pendingId=null,pollSeq=0,editVolume=null;
+ let realismTimer=null,realismEpoch=0,realismCache=null,realismFlight=null;
+ const realismBadge=$('realism-auto-summary');
+ function invalidateRealism(){clearTimeout(realismTimer);realismEpoch++;realismCache=null;realismFlight=null;realismBadge.hidden=true;realismBadge.textContent='';}
+ function reviewKey(n,id,revision){return [n,id,revision,realismEpoch].join(':')}
+ function showRealismNotice(result){const warnings=(result.findings||[]).filter(f=>f.severity==='warning').length;realismBadge.hidden=!warnings;realismBadge.textContent=warnings?'Правдоподобие · проверить: '+warnings:'';}
+ window.requestStoryRealismReview=async(n,id,revision)=>{
+  if(!studio.open||part?.novel_id!==n||part?.id!==id||part?.revision!==revision||dirty)throw Error('Сначала сохрани текущий черновик.');
+  clearTimeout(realismTimer);const epoch=realismEpoch,key=reviewKey(n,id,revision);
+  if(realismCache?.key===key)return realismCache.result;
+  if(realismFlight?.key===key)return realismFlight.promise;
+  const job=(async()=>{const result=await api('realism-review',{novel_id:n,part_id:id});if(!studio.open||epoch!==realismEpoch||part?.novel_id!==n||part?.id!==id||part?.revision!==revision||result.revision!==revision||dirty)throw Error('Рукопись изменилась. Проверю сохранённую версию.');realismCache={key,result};showRealismNotice(result);window.dispatchEvent(new CustomEvent('realism-auto-result',{detail:result}));return result})();
+  realismFlight={key,promise:job};try{return await job}finally{if(realismFlight?.key===key)realismFlight=null}
+ };
+ function scheduleRealism(){clearTimeout(realismTimer);if(!studio.open||dirty||!part||part.status!=='draft'||!fields.body.value.trim())return;const p=part,epoch=realismEpoch;if(realismCache?.key===reviewKey(p.novel_id,p.id,p.revision))return;
+  realismTimer=setTimeout(()=>{if(epoch!==realismEpoch||dirty||saving||part?.id!==p.id)return;window.requestStoryRealismReview(p.novel_id,p.id,p.revision).catch(()=>{})},700);
+ }
+ realismBadge.onclick=()=>{setTab('realism');if(window.openStoryRealismReview)window.openStoryRealismReview()};
  const status=t=>$('studio-status').textContent=t||'';
  const setSaved=t=>$('part-save-state').textContent=t||'';
  const msg=e=>status(e.message||String(e));
@@ -19,7 +36,7 @@
  }
  function renderSceneIndex(){const root=$('scene-index'),scenes=localScenes();root.replaceChildren();$('scene-index-heading').textContent='Сцены части · '+scenes.length;for(const [i,s] of scenes.entries()){const b=el('button','novel-scene','Сцена '+(i+1)+' · '+s.title+' · '+s.words+' слов');b.type='button';b.onclick=()=>{setTab('write');const prefix=fields.body.value.split('\n').slice(0,s.line).join('\n');const offset=prefix.length+(s.line?1:0);fields.body.focus();fields.body.setSelectionRange(offset,offset);fields.body.scrollTop=Math.max(0,s.line*28)};root.append(b)}}
  $('scene-separator').onclick=()=>{if(!currentDraft())return;const start=fields.body.selectionStart,end=fields.body.selectionEnd;textInsert: {const divider=fields.body.value?'\n\n***\n\n':'';if(!divider)break textInsert;fields.body.setRangeText(divider,start,end,'end');changed();fields.body.focus()}};
- function changed(){if(!currentDraft())return;dirty=true;storeDraft();setSaved('Черновик изменён');renderCount();clearTimeout(timer);timer=setTimeout(()=>save().catch(msg),800)}
+ function changed(){if(!currentDraft())return;invalidateRealism();dirty=true;storeDraft();setSaved('Черновик изменён');renderCount();clearTimeout(timer);timer=setTimeout(()=>save().catch(msg),800)}
  Object.values(fields).forEach(f=>f.addEventListener('input',changed));
  async function save(){
   clearTimeout(timer);
@@ -30,7 +47,7 @@
     const next=await api('save-novel-part',{novel_id:p.novel_id,id:p.id,revision:p.revision,...snapshot});
     if(part?.id!==p.id)return;part=next;
     if(JSON.stringify(snapshot)!==JSON.stringify(values())){dirty=true;storeDraft();setSaved('Есть изменения')}
-    else{clearDraft();setSaved('Сохранено локально')}
+    else{clearDraft();setSaved('Сохранено локально');scheduleRealism()}
    }catch(e){dirty=true;storeDraft();setSaved('Не сохранено');throw e}finally{saving=null}})();
   return saving
  }
@@ -86,7 +103,7 @@
  function setTab(t){tab=t;$('novel-footer-actions').hidden=t!=='write'||!book;document.querySelector(".novelworkspace").scrollTop=0;for(const id of ['write','read','memory','world','life','realism']){$('novel-'+id).hidden=id!==t;$('novel-'+id+'-tab').classList.toggle('active',id===t)}if(t==='read')renderReader();if(t==='world'&&book&&part&&window.renderStoryWorld)window.renderStoryWorld(book.novel.id,part.id);if(t==='life'&&book&&part&&window.renderStoryLife)window.renderStoryLife(book.novel.id,part.id);if(t==='realism'&&book&&part&&window.renderStoryRealism)window.renderStoryRealism(book.novel.id,part.id,part.status,part.revision)}
  function renderReader(){const root=$('reader-page');root.replaceChildren();if(!part)return;root.append(el('div','eyebrow','ГЛАВА '+part.chapter+' · ЧАСТЬ '+part.part),el('h2','',part.title));const text=part.status==='draft'?fields.body.value:part.body;if(!text)root.append(el('p','muted','Часть пока пуста.'));else for(const paragraph of text.split(/\n\s*\n/))root.append(el('p','',paragraph))}
  function renderPart(p){
-  const changedPart=part?.id!==p.id;part=p;dirty=false;if(changedPart){$('scene-tools').open=false;$('chapter-plan-tools').open=false;$('chapter-plan-result').replaceChildren();$('candidate-list').replaceChildren();$('scene-analysis').replaceChildren();$("part-facts-settings").open=false;document.querySelector(".novelworkspace").scrollTop=0;}for(const [k,f] of Object.entries(fields)){f.value=p[k]||'';f.readOnly=p.status!=='draft'}
+  const changedPart=part?.id!==p.id;if(changedPart||part?.revision!==p.revision||part?.status!==p.status)invalidateRealism();part=p;dirty=false;if(changedPart){$('scene-tools').open=false;$('chapter-plan-tools').open=false;$('chapter-plan-result').replaceChildren();$('candidate-list').replaceChildren();$('scene-analysis').replaceChildren();$("part-facts-settings").open=false;document.querySelector(".novelworkspace").scrollTop=0;}for(const [k,f] of Object.entries(fields)){f.value=p[k]||'';f.readOnly=p.status!=='draft'}
   if(p.status==='draft'){try{const buf=JSON.parse(localStorage.getItem('tenka-novel-unsaved')||'null');if(buf?.novel_id===p.novel_id&&buf.id===p.id&&buf.revision===p.revision&&JSON.stringify(buf.fields)!==JSON.stringify(values())){for(const k of Object.keys(fields))if(typeof buf.fields[k]==='string')fields[k].value=buf.fields[k];dirty=true;setSaved('Восстановлен несохранённый черновик')}}catch(_){}}
   $('novel-kicker').textContent='ГЛАВА '+p.chapter+' / ЧАСТЬ '+p.part;
   $('part-state').textContent=p.status==='accepted'?'Принято':'Черновик';
@@ -97,10 +114,10 @@
   for(const id of ['novel-next-part','novel-next-chapter','novel-reopen'])$(id).hidden=!latest;
   for(const id of ['novel-save','novel-review','novel-rewrite','novel-generate','novel-accept'])$(id).hidden=p.status==='accepted';
   if(!dirty)setSaved(p.status==='accepted'?'Зафиксировано':'Сохранено локально');
-  renderCount();renderToc();renderResults();renderLive((p.generations||[]).find(x=>x.status==='pending')?.steps||[]);if(tab==='read')renderReader();if(tab==='world'&&window.renderStoryWorld)window.renderStoryWorld(book.novel.id,p.id);if(tab==='life'&&window.renderStoryLife)window.renderStoryLife(book.novel.id,p.id);if(tab==='realism'&&window.renderStoryRealism)window.renderStoryRealism(book.novel.id,p.id,p.status,p.revision)
+  renderCount();renderToc();renderResults();renderLive((p.generations||[]).find(x=>x.status==='pending')?.steps||[]);if(tab==='read')renderReader();if(tab==='world'&&window.renderStoryWorld)window.renderStoryWorld(book.novel.id,p.id);if(tab==='life'&&window.renderStoryLife)window.renderStoryLife(book.novel.id,p.id);if(tab==='realism'&&window.renderStoryRealism)window.renderStoryRealism(book.novel.id,p.id,p.status,p.revision);scheduleRealism()
  }
  async function openPart(id){await flush();const p=await api('novel-part',{novel_id:book.novel.id,id});renderPart(p);status('');if(p.generations.some(x=>x.status==='pending'))monitor(p.generations.find(x=>x.status==='pending').id).catch(msg)}
- async function openBook(id){await flush();book=await api('novel-state',{id});part=null;$('novel-empty').hidden=true;$('novel-editor').hidden=false;$('novel-name').textContent=book.novel.title;$('novel-export').disabled=false;$('novel-create').hidden=true;renderShelf();renderVolumes();renderCanon();renderToc();setTab('write');try{localStorage.setItem('tenka-novel-last',String(id))}catch(_){}if(book.parts.length)await openPart(book.parts.at(-1).id)}
+ async function openBook(id){await flush();invalidateRealism();book=await api('novel-state',{id});part=null;$('novel-empty').hidden=true;$('novel-editor').hidden=false;$('novel-name').textContent=book.novel.title;$('novel-export').disabled=false;$('novel-create').hidden=true;renderShelf();renderVolumes();renderCanon();renderToc();setTab('write');try{localStorage.setItem('tenka-novel-last',String(id))}catch(_){}if(book.parts.length)await openPart(book.parts.at(-1).id)}
  async function openStudio(){
   if(!studio.open)studio.showModal();
   status('');await loadList();
@@ -115,10 +132,10 @@
  $('novel-new').onclick=$('novel-first').onclick=showCreate;$('novel-new-cancel').onclick=()=>$('novel-create').hidden=true;
  $('novel-create').onsubmit=async e=>{e.preventDefault();try{await flush();const result=await api('create-novel',{title:$('novel-title').value,premise:$('novel-premise').value});$('novel-title').value='';$('novel-premise').value='';await loadList();await openBook(result.novel.id)}catch(e){msg(e)}};
  $('novel-library-toggle').onclick=()=>{const hide=studio.classList.toggle('focusmode');$('novel-library-toggle').setAttribute('aria-pressed',String(hide));$('novel-library-toggle').textContent=hide?'Показать полку':'Полка'};
- async function closeStudio(){try{await flush();studio.close()}catch(e){msg(e)}}
+ async function closeStudio(){try{await flush();invalidateRealism();studio.close()}catch(e){msg(e)}}
  $('novel-close').onclick=closeStudio;studio.addEventListener('cancel',e=>{e.preventDefault();closeStudio()});
  $('novel-write-tab').onclick=()=>setTab('write');$('novel-read-tab').onclick=()=>setTab('read');$('novel-memory-tab').onclick=()=>{setTab('memory');renderCanon()};$('novel-world-tab').onclick=async()=>{try{await flush();setTab('world')}catch(e){msg(e)}};$('novel-life-tab').onclick=async()=>{try{await flush();setTab('life')}catch(e){msg(e)}};$('novel-realism-tab').onclick=async()=>{try{await flush();setTab('realism')}catch(e){msg(e)}};
- window.addEventListener('story-world-updated',()=>{refreshBook().catch(msg)});
+ window.addEventListener('story-world-updated',()=>{invalidateRealism();refreshBook().then(scheduleRealism).catch(msg)});
  function renderCandidateQueue(r){
   const root=$('candidate-list');root.replaceChildren();root.append(el('p','muted',r.note||'Кандидаты из текста, не канон.'));
   if(!r.candidates?.length){root.append(el('p','muted','Подходящие фрагменты не найдены. Можно добавить факты вручную.'));return}
@@ -136,7 +153,7 @@
 
  $('reader-size').onchange=()=>{$('reader-page').dataset.size=$('reader-size').value};$('reader-theme').onchange=()=>{$('reader-page').dataset.theme=$('reader-theme').value};
  $('novel-settings').onclick=async()=>{try{await flush();await refreshBook();const n=book.novel;$('settings-novel-title').value=n.title;$('settings-novel-premise').value=n.premise;$('settings-novel-canon').value=n.base_canon;$('settings-novel-canon').readOnly=book.parts.some(x=>x.status==='accepted');$('novel-settings-status').textContent='';$('novel-settings-dialog').showModal()}catch(e){msg(e)}};
- $('save-novel-settings').onclick=async()=>{try{book=await api('save-novel',{id:book.novel.id,revision:book.novel.revision,title:$('settings-novel-title').value,premise:$('settings-novel-premise').value,base_canon:$('settings-novel-canon').value});$('novel-name').textContent=book.novel.title;$('novel-settings-dialog').close();await refreshBook()}catch(e){$('novel-settings-status').textContent=e.message}};
+ $('save-novel-settings').onclick=async()=>{try{book=await api('save-novel',{id:book.novel.id,revision:book.novel.revision,title:$('settings-novel-title').value,premise:$('settings-novel-premise').value,base_canon:$('settings-novel-canon').value});$('novel-name').textContent=book.novel.title;$('novel-settings-dialog').close();await refreshBook();invalidateRealism();scheduleRealism()}catch(e){$('novel-settings-status').textContent=e.message}};
  $('novel-save').onclick=()=>flush().then(refreshBook).catch(msg);
  async function nextPart(next_chapter){try{await flush();const p=await api('new-novel-part',{novel_id:book.novel.id,next_chapter});await refreshBook();renderPart(p);setTab('write')}catch(e){msg(e)}}
  $('novel-next-part').onclick=()=>nextPart(false);$('novel-next-chapter').onclick=()=>nextPart(true);
