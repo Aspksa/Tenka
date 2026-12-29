@@ -17,3 +17,4 @@ jobs:
       - run: node --check web/novel.js
       - run: node --check web/story.js
       - run: node --check web/life.js
+      - run: node --check web/realism.js

@@ -15,8 +15,20 @@ def build_review_sources(data):
     def add(id,label,text,limit):
         if not isinstance(text,str) or not text.strip():return
         sources.append({"id":id,"label":label,"text":text[:limit],"truncated":len(text)>limit})
+    add("DRAFT","Выдержка текущего черновика",data.get("draft_excerpt",""),1800)
     for i,x in enumerate(data.get("canon",[])[:12],1):
         add("C"+str(i),x["source"],x["key"]+": "+x["value"],500)
+    # Include the actual structured world/first-contact records before elective
+    # summaries, with an explicit distinction between author plans and evidence.
+    for r in data.get("realism",{}).get("records",[])[:8]:
+        source=r.get("source") or {}
+        label=source.get("label","") if isinstance(source,dict) else str(source)
+        if isinstance(source,dict) and source.get("chapter") is not None:
+            label=label or f"Глава {source['chapter']}, часть {source['part']} · редакция {source.get('revision','?')}"
+        provenance={"author_plan":"Авторский план (не событие)","author_baseline":"Авторская установка","author_hypothesis":"Гипотеза / неподтверждённое сведение","subjective_memory":"Субъективное воспоминание","accepted_annotation":"Авторская запись из принятой части"}
+        label=(label+" · " if label else "")+provenance.get(r.get("provenance"),"Авторская запись")
+        details={k:v for k,v in r.items() if k in ("label","kind","values","provenance","character_names","part_id")}
+        add("R"+str(r.get("id","")),label or str(r.get("provenance") or "Авторская запись / план"),json.dumps(details,ensure_ascii=False),540)
     for x in data.get("memory",[])[:4]:
         add("P"+str(x["id"]),f"Глава {x['chapter']}, часть {x['part']} · {x['title']}",x["summary"],800)
     for x in data.get("episodes",[])[:4]:
@@ -36,7 +48,6 @@ def build_review_sources(data):
             useful={key:val for key,val in x.items() if key not in ("id","record_type","source","active")}
             add("L"+k+"_"+str(x.get("id","")),label or "Авторская установка / нить",json.dumps(useful,ensure_ascii=False),480)
     add("LAST","Конец предыдущей принятой части",data.get("previous_tail",""),1000)
-    add("DRAFT","Выдержка текущего черновика",data.get("draft_excerpt",""),1800)
     out=[];used=0;seen=set()
     for x in sources:
         if x["id"] in seen:continue
