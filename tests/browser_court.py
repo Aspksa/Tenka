@@ -65,7 +65,7 @@ with tempfile.TemporaryDirectory() as d:
             page.locator('#atlasnav').click()
             expect(page.locator('.graph-flow[data-route=court]')).to_have_count(1,timeout=10000)
             expect(page.locator('#graphstats')).to_contain_text('1 в работе')
-            page.screenshot(path=str(Path(os.getenv('TENKA_SCREENSHOT_DIR',d))/'Tenka-0.9-active.png'),full_page=True)
+            page.screenshot(path=str(Path(os.getenv('TENKA_SCREENSHOT_DIR',d))/'Tenka-1.0-active.png'),full_page=True)
             p.gate.set()
             expect(page.locator('.graph-flow[data-route=court]')).to_have_count(0,timeout=15000)
             page.locator('[data-node=empress]').click(force=True);expect(page.locator('.message.assistant')).to_contain_text('Тестовый проверенный доклад')
@@ -74,7 +74,7 @@ with tempfile.TemporaryDirectory() as d:
             expect(page.locator('#status')).to_contain_text('Урок сохранён локально')
             assert len(p.calls)==3 and app.growth_summary('empress')['helped']==1
             page.locator('#atlasnav').click()
-            page.screenshot(path=str(Path(os.getenv('TENKA_SCREENSHOT_DIR',d))/'Tenka-0.9-court.png'),full_page=True)
+            page.screenshot(path=str(Path(os.getenv('TENKA_SCREENSHOT_DIR',d))/'Tenka-1.0-court.png'),full_page=True)
             assert not errors,errors
             browser.close()
         print('Court browser: 12 nodes, librarian import, local RAG, scout mock search, adoption, 3 confirmed model calls, animated route, local explicit feedback passed')

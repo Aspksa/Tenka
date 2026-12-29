@@ -9,6 +9,7 @@ from knowledge import KnowledgeMixin
 from court import CourtMixin
 from research import ResearchMixin
 from court_tools import CourtToolsMixin
+from novel import NovelMixin
 
 ROOT = Path(__file__).resolve().parent
 BASE = "https://foundation-models.api.cloud.ru/v1"
@@ -41,8 +42,16 @@ class Provider:
         answer=r["choices"][0]["message"]["content"]
         if not isinstance(answer,str) or not answer.strip(): raise ValueError("Пустой ответ модели")
         return answer
+    def complete_novel(self,key,model,messages):
+        r=self.call(key,"/chat/completions",{"model":model,"messages":messages,"max_tokens":1500,"stream":False})
+        choice=r["choices"][0]
+        if choice.get("finish_reason") in ("length","content_filter","tool_calls","function_call"):
+            raise ValueError("Генерация не завершила фрагмент")
+        answer=choice["message"]["content"]
+        if not isinstance(answer,str) or not answer.strip():raise ValueError("Пустой ответ модели")
+        return answer
 
-class App(KnowledgeMixin,CourtMixin,ResearchMixin,CourtToolsMixin):
+class App(KnowledgeMixin,CourtMixin,ResearchMixin,CourtToolsMixin,NovelMixin):
     def __init__(self, path, provider=None):
         self.path=Path(path);self.path.parent.mkdir(parents=True,exist_ok=True)
         self.provider=provider or Provider();self.key="";self.models=[];self.model="";self.lock=threading.RLock()
@@ -59,6 +68,7 @@ class App(KnowledgeMixin,CourtMixin,ResearchMixin,CourtToolsMixin):
             self.init_knowledge(c)
             self.init_court(c)
             self.init_court_tools(c)
+            self.init_novels(c)
     @contextmanager
     def db(self):
         c=sqlite3.connect(self.path,timeout=10)
@@ -74,16 +84,16 @@ class App(KnowledgeMixin,CourtMixin,ResearchMixin,CourtToolsMixin):
         models=self.provider.models(key)
         if not models:raise ValueError("Каталог пуст")
         with self.lock:
-            self.key=key;self.models=models;self.model="";self.previews.clear();self.court_previews.clear()
+            self.key=key;self.models=models;self.model="";self.previews.clear();self.court_previews.clear();self.novel_previews.clear()
         return self.state()
     def disconnect(self):
         with self.lock:
-            self.key="";self.models=[];self.model="";self.previews.clear();self.court_previews.clear()
+            self.key="";self.models=[];self.model="";self.previews.clear();self.court_previews.clear();self.novel_previews.clear()
         return self.state()
     def select(self,model):
         with self.lock:
             if model not in self.models:raise ValueError("Выберите модель из каталога")
-            self.model=model;self.previews.clear();self.court_previews.clear()
+            self.model=model;self.previews.clear();self.court_previews.clear();self.novel_previews.clear()
         return self.state()
     def history(self,agent):
         kernel(agent)
@@ -150,7 +160,7 @@ class App(KnowledgeMixin,CourtMixin,ResearchMixin,CourtToolsMixin):
         if not match:return None
         with self.db() as c:
             if c.execute("SELECT 1 FROM requests WHERE status='pending'").fetchone():raise ValueError("Сначала дождись завершения поручения")
-            r=c.execute("SELECT id,question FROM requests WHERE agent=? AND status='complete' ORDER BY rowid DESC LIMIT 1",(agent,)).fetchone()
+            r=c.execute("SELECT id,question FROM requests WHERE agent=? AND status='complete' AND NOT EXISTS(SELECT 1 FROM novel_generations ng WHERE ng.id=requests.id) ORDER BY rowid DESC LIMIT 1",(agent,)).fetchone()
         if not r:raise ValueError("Нет завершённого запроса для этого урока")
         return {"request_id":r["id"],"question":r["question"],"outcome":"failed" if match[1].casefold().startswith("не") else "helped","text":match[2].strip()}
     def delete_lesson(self,agent,id):
@@ -237,12 +247,13 @@ def handler(app):
             self.send_response(status);self.send_header("Content-Type",kind);self.send_header("Content-Length",str(len(payload)))
             self.send_header("Cache-Control","no-store");self.send_header("X-Content-Type-Options","nosniff")
             self.send_header("Content-Security-Policy","default-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'")
-            self.end_headers();self.wfile.write(payload)
+            try:self.end_headers();self.wfile.write(payload)
+            except (BrokenPipeError,ConnectionResetError):pass
         def local(self):
             return self.headers.get("Host")==f"127.0.0.1:{self.server.server_port}"
         def do_GET(self):
             if not self.local():self.respond(403,{"error":"Недопустимый адрес"});return
-            paths={"/":("index.html","text/html; charset=utf-8"),"/style.css":("style.css","text/css; charset=utf-8"),"/app.js":("app.js","application/javascript; charset=utf-8"),"/atlas.js":("atlas.js","application/javascript; charset=utf-8")}
+            paths={"/":("index.html","text/html; charset=utf-8"),"/style.css":("style.css","text/css; charset=utf-8"),"/app.js":("app.js","application/javascript; charset=utf-8"),"/atlas.js":("atlas.js","application/javascript; charset=utf-8"),"/novel.js":("novel.js","application/javascript; charset=utf-8"),"/novel.css":("novel.css","text/css; charset=utf-8")}
             if self.path in paths:
                 name,kind=paths[self.path]
                 content=(ROOT/"web"/name).read_bytes()
@@ -261,7 +272,10 @@ def handler(app):
                 "/api/court-plan":app.plan_court,"/api/court-preview":app.court_preview,"/api/court-send":app.court_send,"/api/court-status":app.court_status,"/api/court-tasks":app.court_tasks,
                 "/api/shared-library":app.shared_library,"/api/share-lesson":app.share_lesson,"/api/revoke-shared":app.revoke_shared,"/api/adopt-shared":app.adopt_shared,"/api/unadopt-shared":app.unadopt_shared,"/api/retrieve-knowledge":app.retrieve_knowledge,"/api/knowledge-graph":app.knowledge_graph,"/api/growth-summary":app.growth_summary,
                 "/api/import-document":app.import_document,"/api/list-documents":app.list_documents,"/api/delete-document":app.delete_document,"/api/research":app.research,"/api/guard-report":app.guard_report,
-                "/api/role-tools":app.role_tools,"/api/writing-stats":app.writing_stats,"/api/list-recipes":app.list_recipes,"/api/save-recipe":app.save_recipe,"/api/delete-recipe":app.delete_recipe,"/api/run-recipe":app.run_recipe}
+                "/api/role-tools":app.role_tools,"/api/writing-stats":app.writing_stats,"/api/list-recipes":app.list_recipes,"/api/save-recipe":app.save_recipe,"/api/delete-recipe":app.delete_recipe,"/api/run-recipe":app.run_recipe,
+                "/api/list-novels":app.list_novels,"/api/create-novel":app.create_novel,"/api/novel-state":app.novel_state,"/api/novel-part":app.novel_part,"/api/save-novel":app.save_novel,
+                "/api/new-novel-part":app.new_novel_part,"/api/save-novel-part":app.save_novel_part,"/api/accept-novel-part":app.accept_novel_part,"/api/reopen-novel-part":app.reopen_novel_part,
+                "/api/novel-context":app.novel_context,"/api/novel-preview":app.novel_preview,"/api/novel-send":app.novel_send,"/api/novel-generation":app.novel_generation,"/api/apply-novel-generation":app.apply_novel_generation,"/api/export-novel":app.export_novel}
                 if self.path not in routes:self.respond(404,{"error":"Не найдено"});return
                 # Mutations affecting prepared local context serialize with send-time checks.
                 mutations={"/api/save-memory","/api/delete-memory","/api/save-lesson","/api/delete-lesson","/api/share-lesson","/api/revoke-shared","/api/adopt-shared","/api/unadopt-shared","/api/import-document","/api/delete-document","/api/save-recipe","/api/delete-recipe","/api/run-recipe"}

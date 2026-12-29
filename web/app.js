@@ -32,7 +32,7 @@ function drawMemory(rows){
 function clearEdit(){editId=null;$('memtext').value='';$('memsave').textContent='+ Сохранить';$('cancelmem').hidden=true;}
 async function switchAgent(id){
  if(!state)return;const seq=++generation;
- drafts[agent]=$('question').value;agent=id;$('courtmodewrap').hidden=id!=='empress';if(id!=='empress')$('courtmode').checked=false;$('question').value=drafts[id]||'';clearEdit();drawState();$('name').textContent=current().name;$('hallrole').textContent=current().title;$('desc').textContent=current().description;$('memdesc').textContent='Личная память · '+current().name;$('question').placeholder='Напиши: '+current().name+'…';$('status').textContent='Локальный чат';$('history').replaceChildren();$('memlist').replaceChildren();
+ drafts[agent]=$('question').value;agent=id;$('open-novel-chat').hidden=id!=='writer';$('courtmodewrap').hidden=id!=='empress';if(id!=='empress')$('courtmode').checked=false;$('question').value=drafts[id]||'';clearEdit();drawState();$('name').textContent=current().name;$('hallrole').textContent=current().title;$('desc').textContent=current().description;$('memdesc').textContent='Личная память · '+current().name;$('question').placeholder='Напиши: '+current().name+'…';$('status').textContent='Локальный чат';$('history').replaceChildren();$('memlist').replaceChildren();
  try{const [h,m]=await Promise.all([api('history',{agent:id}),api('memory',{agent:id})]);if(seq!==generation)return;drawHistory(h);drawMemory(m)}catch(e){if(seq===generation)$('status').textContent=e.message}
 }
 $('cancelmem').onclick=clearEdit;
@@ -112,7 +112,7 @@ async function showTool(tab){
    const items=el('div','toolresults');for(const x of report.items||[])if(a!=='engineer')items.append(toolEntry(x.title,x.detail||''));if(items.children.length)c.append(items);
    if(a==='writer'){
       const input=toolField('Вставь отрывок рукописи',24000,true),out=el('div','toolmetrics');
-      c.append(input,toolButton('Разобрать объём текста',async()=>{try{const stats=await api('writing-stats',{agent:a,text:input.value});if(!valid())return;out.replaceChildren();const labels={characters:'Символы',words:'Слова',unique_words:'Разные слова',sentences:'Предложения',paragraphs:'Абзацы',reading_minutes:'Минут чтения'};for(const [k,v] of Object.entries(stats)){if(!labels[k])continue;const tile=el('div','toolmetric');tile.append(el('b','',String(v)),el('span','',labels[k]));out.append(tile)}}catch(e){if(valid())reportError(e)}}),out,toolButton('Открыть рукописи',()=>showTool('documents')));
+      c.append(toolButton('Открыть литературный движок ✦',()=>{if(typeof window.openNovelStudio==='function'){ $('toolsdialog').close();window.openNovelStudio()}}),input,toolButton('Разобрать объём текста',async()=>{try{const stats=await api('writing-stats',{agent:a,text:input.value});if(!valid())return;out.replaceChildren();const labels={characters:'Символы',words:'Слова',unique_words:'Разные слова',sentences:'Предложения',paragraphs:'Абзацы',reading_minutes:'Минут чтения'};for(const [k,v] of Object.entries(stats)){if(!labels[k])continue;const tile=el('div','toolmetric');tile.append(el('b','',String(v)),el('span','',labels[k]));out.append(tile)}}catch(e){if(valid())reportError(e)}}),out,toolButton('Открыть рукописи',()=>showTool('documents')));
    }else if(a==='mentor'){
       c.append(toolButton('Библиотека навыков →',()=>showTool('shared')),toolButton('Мои результаты →',()=>showTool('growth')));
    }else if(a==='engineer'){
