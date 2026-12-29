@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory() as d:
             page.on("dialog",lambda x:x.accept())
             page.goto(f"http://127.0.0.1:{srv.server_port}/")
             page.wait_for_selector('[data-node=empress]')
-            page.screenshot(path=str(Path(os.getenv('TENKA_SCREENSHOT_DIR',d))/'Tenka-1.1-desktop.png'),full_page=True)
+            page.screenshot(path=str(Path(os.getenv('TENKA_SCREENSHOT_DIR',d))/'Tenka-1.2-desktop.png'),full_page=True)
             cases=[("chronicler","Юкина","Летопись двора"),("writer","Аямэ","Литературная мастерская"),("mentor","Хикари","Академия навыков"),("tester","Каори","Проверка хранилища"),("chancellor","Сакура","Канцелярия двора"),("engineer","Хотару","Мастерская процессов")]
             for key,name,title in cases:
                 page.locator(f'[data-node="{key}"]').click(force=True);expect(page.locator('#name')).to_have_text(name)
@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory() as d:
                     page.get_by_role('button',name='Выполнить локально').click()
                     expect(page.locator('.recipe-result')).to_be_visible()
                     assert 'Проверка хранилища' in page.locator('.recipe-result').inner_text()
-                    page.screenshot(path=str(Path(os.getenv('TENKA_SCREENSHOT_DIR',d))/'Tenka-1.1-tools.png'),full_page=True)
+                    page.screenshot(path=str(Path(os.getenv('TENKA_SCREENSHOT_DIR',d))/'Tenka-1.2-tools.png'),full_page=True)
                     assert app.list_recipes('engineer')[0]['run_count']==1
                 page.locator('[data-close=toolsdialog]').click();page.locator('#atlasnav').click()
                 expect(page.locator(f'[data-node="{key}"]')).to_be_visible()
