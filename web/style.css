@@ -40,3 +40,6 @@ body.map-mode[data-map-palette=ocean] .mapframe{background:radial-gradient(ellip
 .radial-label{font:600 12px "Segoe UI",sans-serif;letter-spacing:.5px;paint-order:stroke;stroke:#07131c;stroke-width:3;stroke-linejoin:round}.branch-symbol{font:13px "Segoe UI",sans-serif;pointer-events:none}.ringdialog .segmented{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}.ringquick{display:flex;gap:6px;margin-top:8px}.ringquick button{flex:1;padding:6px 6px;font-size:11px}#ringmatches{display:grid;gap:4px;padding-top:5px}.match{text-align:left;padding:5px 8px;font-size:11px}.ringdialog #ringsearch{padding:9px;font-size:12px}.ringdialog .ringbody{scrollbar-width:thin}
 
 #map:focus{outline:none}#map:focus-visible{outline:1px solid #516b7366;outline-offset:-1px}
+
+/* High-fidelity reference proportions: small core, compact data wedges, large outer icon belt. */
+.radial-label{font:600 10px Consolas,"Segoe UI",sans-serif;letter-spacing:.55px;stroke-width:2}.queen-label{font:600 14px Consolas,"Segoe UI",sans-serif;letter-spacing:1px;stroke-width:2}.outer-symbol{font:11px "Segoe UI",sans-serif;pointer-events:none}.outer-shortcut{cursor:pointer;outline:none}.outer-shortcut:hover circle,.outer-shortcut:focus-visible circle{stroke-width:2.5;filter:drop-shadow(0 0 3px #8cd9da)}.outer-shortcut:focus-visible circle{stroke:#f6f1db}.outer-shortcuts{pointer-events:all}
