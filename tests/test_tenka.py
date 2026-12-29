@@ -105,7 +105,7 @@ class Tests(unittest.TestCase):
     def test_map_settings_are_local_validated_and_persistent(self):
         from map_settings import DEFAULTS
         self.assertEqual(self.a.map_settings(),DEFAULTS)
-        changed={**DEFAULTS,"palette":"ocean","spacing":115,"motion":0,"labels":False}
+        changed={**DEFAULTS,"palette":"ruby","spacing":115,"motion":0,"labels":False}
         self.a.save_map_settings(changed)
         self.assertEqual(App(self.path,self.p).map_settings(),changed)
         before=self.a.atlas()
@@ -114,6 +114,15 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.a.map_settings(),changed)
         self.assertEqual(self.a.atlas(),before)
         self.assertFalse(self.p.calls)
+    def test_old_ring_preferences_migrate(self):
+        from map_settings import DEFAULTS
+        old={k:v for k,v in DEFAULTS.items() if k not in ("slots","records")}
+        old["palette"]="imperial"
+        with self.a.db() as c:c.execute("INSERT INTO map_preferences(id,value) VALUES(1,?)",(json.dumps(old),))
+        current=self.a.map_settings()
+        self.assertEqual(current["palette"],"imperial")
+        self.assertTrue(current["slots"])
+        self.assertTrue(current["records"])
     def test_http(self):
         s=ThreadingHTTPServer(("127.0.0.1",0),handler(self.a));t=threading.Thread(target=s.serve_forever,daemon=True);t.start()
         url=f"http://127.0.0.1:{s.server_port}"

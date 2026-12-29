@@ -1,6 +1,6 @@
 """Small, validated local visualization preferences. No model or memory changes."""
 PALETTES=("imperial","ocean","jade","ruby","silver")
-DEFAULTS={"palette":"imperial","layout":"sectors","spacing":100,"node_size":100,"glow":55,"links":55,"motion":100,"labels":True,"stars":True,"rings":True,"highlight":True}
+DEFAULTS={"palette":"ocean","layout":"sectors","spacing":100,"node_size":100,"glow":55,"links":55,"motion":100,"labels":True,"stars":True,"rings":True,"highlight":True,"slots":True,"records":True}
 def checked(value):
     if not isinstance(value,dict) or set(value)!=set(DEFAULTS):raise ValueError("Неполные настройки карты")
     out={}
@@ -9,7 +9,7 @@ def checked(value):
         if k=="palette":
             if v not in PALETTES:raise ValueError("Неизвестная палитра")
         elif k=="layout":
-            if v not in ("sectors","classic"):raise ValueError("Неизвестный вид карты")
+            if v not in ("sectors","classic","circles","hex","grid","network"):raise ValueError("Неизвестный вид карты")
         elif type(default) is bool:
             if type(v) is not bool:raise ValueError("Неверный переключатель")
         else:

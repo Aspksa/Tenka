@@ -104,7 +104,8 @@ class App:
         with self.db() as c:
             r=c.execute("SELECT value FROM map_preferences WHERE id=1").fetchone()
         if not r:return dict(DEFAULTS)
-        try:return checked(json.loads(r["value"]))
+        try:
+            raw=json.loads(r["value"]);return checked({**DEFAULTS,**raw})
         except (ValueError,TypeError):return dict(DEFAULTS)
     def save_map_settings(self,settings):
         value=checked(settings)

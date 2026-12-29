@@ -31,3 +31,12 @@ body.map-mode[data-map-palette=silver] .mapframe{background:radial-gradient(elli
 .ringdialog{position:fixed;inset:20px 20px auto auto;margin:0;max-height:calc(100dvh - 40px);width:min(430px,calc(100% - 40px))}.ringdialog::backdrop{background:#05070a25}#chatview{min-width:850px}body:not(.map-mode)>header{min-width:850px}body:not(.map-mode)>footer{min-width:850px}
 
 .ringdialog[open]{display:flex;flex-direction:column;overflow:hidden;padding:18px}.ringbody{flex:1;min-height:0;overflow:auto;padding-right:4px;scrollbar-color:#574e43 transparent}.ringdialog .ringsection{margin-top:11px;padding-top:9px}.ringdialog .palette{padding:7px;gap:4px}.palette-swatches{display:flex;width:100%;min-height:8px;align-self:stretch}.palette-swatches .sample{display:block;width:16px;flex:0 0 16px;height:7px}.ringactions{flex:none;padding-top:10px;border-top:1px solid #29313b}.ringdialog #ringstatus{margin:8px 0;font-size:10px;flex:none}.ringdialog .dialogtitle{flex:none}.ringrange{margin:7px 0}.ringrange input{height:17px}
+/* Reference-inspired orbital map: precise thin rings, radial sectors, navy palette,
+   real records populated into clearly outlined empty positions. */
+body.ring-settings-open.map-mode .mapframe{right:440px;width:auto}
+body.map-mode .mapframe{background:radial-gradient(ellipse at center,#101d24aa,#071019 76%)}
+body.map-mode[data-map-palette=imperial] .mapframe{background:radial-gradient(ellipse at center,#29211640,#090c11 75%)}
+body.map-mode[data-map-palette=ocean] .mapframe{background:radial-gradient(ellipse at center,#10272f55,#07131c 75%)}
+.radial-label{font:600 12px "Segoe UI",sans-serif;letter-spacing:.5px;paint-order:stroke;stroke:#07131c;stroke-width:3;stroke-linejoin:round}.branch-symbol{font:13px "Segoe UI",sans-serif;pointer-events:none}.ringdialog .segmented{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}.ringquick{display:flex;gap:6px;margin-top:8px}.ringquick button{flex:1;padding:6px 6px;font-size:11px}#ringmatches{display:grid;gap:4px;padding-top:5px}.match{text-align:left;padding:5px 8px;font-size:11px}.ringdialog #ringsearch{padding:9px;font-size:12px}.ringdialog .ringbody{scrollbar-width:thin}
+
+#map:focus{outline:none}#map:focus-visible{outline:1px solid #516b7366;outline-offset:-1px}
