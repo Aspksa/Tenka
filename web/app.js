@@ -3,6 +3,7 @@ const $=id=>document.getElementById(id);
 const token=document.querySelector('meta[name=tenka-token]').content;
 let state,agent='empress',generation=0,editId=null,prepared=null,pending=false,previewEpoch=0;
 const drafts={};
+const symbols={empress:'天',maid:'狐',guard:'盾',librarian:'書',scout:'星',advisor:'理'};
 async function api(name,body={}){
  const res=await fetch('/api/'+name,{method:'POST',headers:{'Content-Type':'application/json','X-Tenka':token},body:JSON.stringify(body)});
  const data=await res.json();if(!res.ok)throw Error(data.error||'Ошибка');return data;
@@ -17,7 +18,7 @@ function drawState(){
  $('model').value=state.model;
  $('modelhint').textContent=state.model?'Выбрано: '+state.model:'Выберите модель вручную. Бесплатность сверяется в каталоге Cloud.ru.';
  $('agents').replaceChildren();
- for(const a of state.agents){const b=el('button','agent'+(a.id===agent?' active':''));b.type='button';b.dataset.agent=a.id;b.setAttribute('aria-pressed',String(a.id===agent));b.append(el('span','seal',a.id==='empress'?'天':'狐'));const t=el('span');t.append(el('strong','',a.name),el('small','',a.role));b.append(t);b.onclick=()=>switchAgent(a.id);$('agents').append(b)}
+ for(const a of state.agents){const b=el('button','agent'+(a.id===agent?' active':''));b.type='button';b.dataset.agent=a.id;b.setAttribute('aria-pressed',String(a.id===agent));b.append(el('span','seal',symbols[a.id]||'◇'));const t=el('span');t.append(el('strong','',a.name),el('small','',a.role));b.append(t);b.onclick=()=>switchAgent(a.id);$('agents').append(b)}
 }
 function drawHistory(rows){
  const h=$('history');h.replaceChildren();
@@ -31,7 +32,7 @@ function drawMemory(rows){
 function clearEdit(){editId=null;$('memtext').value='';$('memsave').textContent='+ Сохранить';$('cancelmem').hidden=true;}
 async function switchAgent(id){
  if(!state)return;const seq=++generation;
- drafts[agent]=$('question').value;agent=id;$('question').value=drafts[id]||'';clearEdit();drawState();$('name').textContent=current().name;$('hallrole').textContent=current().title;$('desc').textContent=current().description;$('memdesc').textContent='Личная память · '+current().name;$('question').placeholder='Напиши: '+current().name+'…';$('status').textContent='Локальный чат';$('history').replaceChildren();$('memlist').replaceChildren();
+ drafts[agent]=$('question').value;agent=id;$('courtmodewrap').hidden=id!=='empress';if(id!=='empress')$('courtmode').checked=false;$('question').value=drafts[id]||'';clearEdit();drawState();$('name').textContent=current().name;$('hallrole').textContent=current().title;$('desc').textContent=current().description;$('memdesc').textContent='Личная память · '+current().name;$('question').placeholder='Напиши: '+current().name+'…';$('status').textContent='Локальный чат';$('history').replaceChildren();$('memlist').replaceChildren();
  try{const [h,m]=await Promise.all([api('history',{agent:id}),api('memory',{agent:id})]);if(seq!==generation)return;drawHistory(h);drawMemory(m)}catch(e){if(seq===generation)$('status').textContent=e.message}
 }
 $('cancelmem').onclick=clearEdit;
@@ -43,20 +44,34 @@ $('disconnect').onclick=async()=>{try{state=await api('disconnect');drawState();
 $('model').onchange=async()=>{try{if(!$('model').value){drawState();return}state=await api('select',{model:$('model').value});drawState()}catch(e){$('settingsstatus').textContent=e.message}};
 async function prepare(){
  if(pending||!$('question').value.trim())return;
+ // Explicit feedback can become a local lesson rather than consuming another model call.
+ if(/^\s*(не помогло|помогло)\s*:/iu.test($('question').value)){try{
+   const a=agent,txt=$('question').value,r=await api('feedback-candidate',{agent:a,text:txt});
+   if(!r)throw Error('После двоеточия напиши конкретный урок.');
+   if(confirm('Сохранить локальный урок по запросу «'+r.question.slice(0,180)+'»?\n'+r.text)){
+      await api('save-lesson',{agent:a,request_id:r.request_id,outcome:r.outcome,text:r.text});
+      if(agent===a&&$('question').value===txt){$('question').value='';$('status').textContent='Урок сохранён локально, без вызова модели';}
+      window.dispatchEvent(new Event('atlas-update'))
+   }
+ }catch(e){$('status').textContent=e.message}return}
  if(!state.connected||!state.model){$('settingsdialog').showModal();$('settingsstatus').textContent='Сначала подключи ключ и выбери модель.';return}
  $('previewdialog').showModal();await refreshPreview();
 }
 async function refreshPreview(){
  const epoch=++previewEpoch;prepared=null;$('confirm').disabled=true;$('previewstatus').textContent='Готовлю точный контекст…';$('previewtext').textContent='';
- try{const p=await api('preview',{agent,question:$('question').value,include_history:$('includehistory').checked,include_memory:$('includememory').checked,include_lessons:$('includelessons').checked});if(epoch!==previewEpoch)return;prepared=p;$('previewmodel').textContent=current().name+' · '+p.model;$('previewtext').textContent=p.messages.map(m=>m.role.toUpperCase()+':\n'+m.content).join('\n\n');$('confirm').disabled=false;$('previewstatus').textContent=''}catch(e){if(epoch===previewEpoch)$('previewstatus').textContent=e.message}
+ try{const isCourt=agent==='empress'&&$('courtmode').checked;for(const id of ['includehistory','includememory','includelessons'])$(id).closest('label').hidden=isCourt;
+ $('owncheck').hidden=!isCourt;
+ $('knowledgecheck').lastChild.textContent=isCourt?' Включить только общий подтверждённый опыт':' Найти подходящие локальные знания';
+ const p=isCourt?await api('court-preview',{question:$('question').value,include_shared:$('includeknowledge').checked,include_own:$('includeown').checked}):await api('preview',{agent,question:$('question').value,include_history:$('includehistory').checked,include_memory:$('includememory').checked,include_lessons:$('includelessons').checked,include_knowledge:$('includeknowledge').checked});if(epoch!==previewEpoch)return;prepared={...p,isCourt};$('previewmodel').textContent=isCourt?'Совет двора · '+p.model+' · вызовов: '+p.call_count:current().name+' · '+p.model;
+ $('previewtext').textContent=isCourt?p.calls.map(c=>c.name+'\n'+c.messages.map(m=>m.role.toUpperCase()+':\n'+m.content).join('\n\n')).join('\n\n──────────\n\n')+'\n\n'+(p.synthesis_note||''):p.messages.map(m=>m.role.toUpperCase()+':\n'+m.content).join('\n\n');$('confirm').disabled=false;$('previewstatus').textContent=''}catch(e){if(epoch===previewEpoch)$('previewstatus').textContent=e.message}
 }
-$('prepare').onclick=prepare;$('includehistory').onchange=$('includememory').onchange=$('includelessons').onchange=refreshPreview;
+$('prepare').onclick=prepare;$('includehistory').onchange=$('includememory').onchange=$('includelessons').onchange=$('includeknowledge').onchange=$('includeown').onchange=refreshPreview;
 $('question').onkeydown=e=>{if(e.ctrlKey&&e.key==='Enter'){e.preventDefault();prepare()}};
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 async function monitor(p){
  pending=true;$('prepare').disabled=true;$('status').textContent='Придворный готовит ответ…';
  try{
- let r;for(let i=0;i<200;i++){r=await api('request',{agent:p.agent,id:p.id});if(r.status!=='pending')break;await wait(600)}
+ let r;for(let i=0;i<(p.isCourt?600:200);i++){r=p.isCourt?await api('court-status',{id:p.id}):await api('request',{agent:p.agent,id:p.id});if(p.isCourt){$('status').textContent='Совет · '+(r.steps||[]).filter(s=>s.status==='complete').length+'/'+(r.steps||[]).length;window.dispatchEvent(new Event('atlas-update'));}if(r.status!=='pending')break;await wait(600)}
  if(r.status==='pending'){throw Error('Запрос всё ещё выполняется. Обнови страницу для проверки.')}
  localStorage.removeItem('tenka-pending');
  if(r.status==='complete'){
@@ -65,8 +80,55 @@ async function monitor(p){
   if((drafts[p.agent]||'').trim()===sent)drafts[p.agent]='';
   if(same){drawHistory(await api('history',{agent:p.agent}));$('status').textContent='Ответ сохранён'}
  }else $('status').textContent=r.error||'Результат не подтверждён';
- }catch(e){if(e.message==='Запрос не найден')localStorage.removeItem('tenka-pending');$('status').textContent=e.message+' Автоповтора нет.'}finally{pending=false;$('prepare').disabled=false;window.dispatchEvent(new Event('atlas-update'))}
+ }catch(e){if(e.message==='Запрос не найден'||e.message==='Поручение не найдено')localStorage.removeItem('tenka-pending');$('status').textContent=e.message+' Автоповтора нет.'}finally{pending=false;$('prepare').disabled=false;window.dispatchEvent(new Event('atlas-update'))}
 }
-$('confirm').onclick=async()=>{if(!prepared||pending)return;const p={id:prepared.id,agent:prepared.agent,question:prepared.messages.at(-1).content};pending=true;$('confirm').disabled=true;$('prepare').disabled=true;try{localStorage.setItem('tenka-pending',JSON.stringify(p));$('previewdialog').close();await api('send',{agent:p.agent,id:p.id});window.dispatchEvent(new Event('atlas-update'));await monitor(p)}catch(e){$('status').textContent=e.message+' Запрос не повторён.';try{await monitor(p)}catch(_){}finally{pending=false;$('prepare').disabled=false}}};
+$('confirm').onclick=async()=>{if(!prepared||pending)return;const p={id:prepared.id,agent:prepared.agent,question:prepared.isCourt?prepared.question:prepared.messages.at(-1).content,isCourt:prepared.isCourt};pending=true;$('confirm').disabled=true;$('prepare').disabled=true;try{localStorage.setItem('tenka-pending',JSON.stringify(p));$('previewdialog').close();if(p.isCourt)await api('court-send',{id:p.id});else await api('send',{agent:p.agent,id:p.id});window.dispatchEvent(new Event('atlas-update'));await monitor(p)}catch(e){$('status').textContent=e.message+' Запрос не повторён.';try{await monitor(p)}catch(_){}finally{pending=false;$('prepare').disabled=false}}};
 async function init(){try{state=await api('state');await switchAgent('empress');let raw=localStorage.getItem('tenka-pending');if(raw){try{let p=JSON.parse(raw);await monitor(p)}catch(_){localStorage.removeItem('tenka-pending')}}}catch(e){$('status').textContent=e.message}}
 init();
+
+// Work tools are on demand, with no permanent panels on the map.
+let toolsAgent='empress',toolsTab='knowledge',toolEpoch=0;
+function toolText(text,cls='muted'){return el('p',cls,text)}
+function toolButton(text,fn){const b=el('button','outline',text);b.type='button';b.onclick=fn;return b}
+function toolField(placeholder,max=300,multi=false){const input=el(multi?'textarea':'input');input.placeholder=placeholder;input.maxLength=max;input.setAttribute('aria-label',placeholder);return input}
+function toolEntry(title,description){const card=el('article','toolentry');card.append(el('strong','',title),toolText(description||'','tooltext'));return card}
+function reportError(e){$('toolstatus').textContent=e.message||String(e)}
+function renderToolRows(container,rows,empty,make){container.replaceChildren();if(!rows.length)container.append(toolText(empty));else for(const row of rows)container.append(make(row))}
+function toolName(id){return state?.agents.find(a=>a.id===id)?.name||id}
+window.openCourtTools=(id=agent)=>{
+ toolsAgent=id;toolsTab=({guard:'guard',scout:'research',librarian:'documents'})[id]||'knowledge';
+ if(!$('toolsdialog').open)$('toolsdialog').showModal();showTool(toolsTab)
+};
+$('courttools').onclick=()=>window.openCourtTools(agent);
+document.querySelectorAll('[data-tool]').forEach(b=>b.onclick=()=>showTool(b.dataset.tool));
+async function showTool(tab){
+ const epoch=++toolEpoch,a=toolsAgent;toolsTab=tab;const c=$('toolcontent');c.replaceChildren();$('tooltitle').textContent=({knowledge:'Поиск памяти',documents:'Документы',shared:'Библиотека опыта',growth:'Развитие',research:'Публичный поиск',guard:'Проверка безопасности'})[tab];$('toolagent').textContent=toolName(a)+' · отдельное ядро';$('toolstatus').textContent='';document.querySelectorAll('[data-tool]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.tool===tab)));
+ const valid=()=>epoch===toolEpoch&&$('toolsdialog').open;
+ try{
+  if(tab==='knowledge'){
+   const q=toolField('Что найти в памяти?',800),list=el('div','toolresults');
+   c.append(toolText('Поиск выполняется локально в личной памяти, документах и общем подтверждённом опыте.'),q,toolButton('Найти',async()=>{try{const r=await api('retrieve-knowledge',{agent:a,question:q.value});if(valid())renderToolRows(list,r.results,'Совпадений нет.',x=>toolEntry(({memory:'Личная память',lesson:'Личный урок',lessons:'Личный урок',shared:'Общий опыт',document:'Документ',documents:'Документ'})[x.source]||x.source+' · '+toolName(x.agent),x.text))}catch(e){if(valid())reportError(e)}}),list)
+  }else if(tab==='documents'){
+   const title=toolField('Название документа',200),body=toolField('Текст документа',24000,true),file=el('input');file.type='file';file.accept='.txt,.md,text/plain,text/markdown';file.setAttribute('aria-label','Выбрать локальный текстовый файл');
+   file.onchange=async()=>{try{const f=file.files[0];if(!f)return;if(f.size>150000)throw Error('Файл слишком большой');const txt=await f.text();if(txt.length>24000)throw Error('Не более 24 000 символов');title.value=f.name;body.value=txt}catch(e){reportError(e)}};
+   c.append(toolText('TXT/Markdown или вставленный текст. Файлы остаются в локальной базе; для отправки в модель потребуется отдельное подтверждение.'),file,title,body,toolButton('Сохранить документ',async()=>{try{await api('import-document',{agent:a,title:title.value,text:body.value});if(valid()){window.dispatchEvent(new Event('atlas-update'));showTool(tab)}}catch(e){if(valid())reportError(e)}}));
+   const rows=await api('list-documents',{agent:a});if(!valid())return;const list=el('div','toolresults');c.append(list);renderToolRows(list,rows,'Документов пока нет.',x=>{const b=toolEntry(x.title,'Локальный документ');b.append(toolButton('Удалить',async()=>{if(!confirm('Удалить этот документ?'))return;try{await api('delete-document',{agent:a,id:x.id});if(valid()){window.dispatchEvent(new Event('atlas-update'));showTool(tab)}}catch(e){reportError(e)}}));return b});
+  }else if(tab==='shared'){
+   c.append(toolText('Только опыт, которым ты явно разрешил поделиться. Исправление или отмена исходного урока отзывает его из общей библиотеки.'));
+   const rows=await api('shared-library');if(!valid())return;const list=el('div','toolresults');c.append(list);renderToolRows(list,rows,'Общих уроков пока нет. Открой ветвь развития и поделись подтверждённым уроком.',x=>{const b=toolEntry(toolName(x.agent)+' · '+(x.outcome==='helped'?'Помогло':'Не помогло'),x.text);if(x.agent!==a){b.append(toolButton('Принять в навыки',async()=>{try{await api('adopt-shared',{agent:a,id:x.id});if(valid()){$('toolstatus').textContent='Навык принят';window.dispatchEvent(new Event('atlas-update'))}}catch(e){reportError(e)}}),toolButton('Отменить навык',async()=>{try{await api('unadopt-shared',{agent:a,id:x.id});if(valid()){$('toolstatus').textContent='Навык отменён';window.dispatchEvent(new Event('atlas-update'))}}catch(e){reportError(e)}}))}b.append(toolButton('Отозвать',async()=>{if(!confirm('Убрать урок из общей библиотеки?'))return;try{await api('revoke-shared',{id:x.id});if(valid()){window.dispatchEvent(new Event('atlas-update'));showTool(tab)}}catch(e){reportError(e)}}));return b});
+  }else if(tab==='growth'){
+   const x=await api('growth-summary',{agent:a});if(!valid())return;
+   c.append(toolText('Только подтверждённые результаты, без вымышленных уровней и накопления опыта за сообщения.'));
+   const labels={completed:'Завершено запросов',confirmed:'Оценено результатов',helped:'Помогло',failed:'Не помогло',shared:'Передано опыта',received:'Принято навыков',available:'Доступно общего опыта',documents:'Документы'};
+   const grid=el('div','toolmetrics');for(const [k,l] of Object.entries(labels)){const b=el('div','toolmetric');b.append(el('b','',String(x[k]??0)),el('span','',l));grid.append(b)}c.append(grid);
+   if(x.confirmed){const meter=el('progress');meter.max=x.confirmed;meter.value=x.helped;meter.setAttribute('aria-label','Доля подтверждённых удачных результатов');c.append(meter,toolText(Math.round(x.helped*100/x.confirmed)+'% успешных среди оценённых; это не оценка интеллекта.'))}
+  }else if(tab==='research'){
+   const q=toolField('Публичный поисковый запрос',300),source=el('select');source.setAttribute('aria-label','Источник');for(const [k,v] of [['wiki_ru','Википедия · RU'],['wiki_en','Wikipedia · EN'],['crossref','Crossref · научные работы'],['github','GitHub · репозитории']])source.append(new Option(v,k));
+   const results=el('div','toolresults');c.append(toolText('Только введённый запрос уйдёт выбранному публичному источнику, без памяти и ключа Cloud.ru. Поисковые выдержки не заменяют полный источник.'),q,source,toolButton('Искать в интернете',async()=>{if(!q.value.trim())return;if(!confirm('Отправить только этот поисковый запрос выбранному источнику?'))return;try{$('toolstatus').textContent='Поиск…';const r=await api('research',{query:q.value,source:source.value});if(!valid())return;$('toolstatus').textContent=r.note;renderToolRows(results,r.results,'Результатов нет.',x=>{const b=toolEntry(x.title,[x.date,x.snippet].filter(Boolean).join(' · '));const link=el('a','sourcelink','Открыть источник ↗');link.href=x.url;link.target='_blank';link.rel='noopener noreferrer';b.append(link);const save=toolButton('Сохранить выдержку в личные документы',async()=>{try{await api('import-document',{agent:a,title:x.title.slice(0,200),text:[x.url,x.date,x.snippet].join('\n')});if(valid()){$('toolstatus').textContent='Сохранено локально';window.dispatchEvent(new Event('atlas-update'))}}catch(e){reportError(e)}});b.append(save);return b})}catch(e){if(valid())reportError(e)}}),results)
+  }else if(tab==='guard'){
+   const r=await api('guard-report');if(!valid())return;
+   c.append(toolText(r.note),toolEntry('Cloud.ru',r.connected?'Подключён · '+(r.model||'модель не выбрана'):'Отключён'),toolEntry('Запросы',r.pending+' выполняются · '+r.unknown+' с неизвестным результатом'));
+   for(const rule of r.rules)c.append(toolEntry('✓ Правило защиты',rule))
+  }
+ }catch(e){if(valid())reportError(e)}
+}

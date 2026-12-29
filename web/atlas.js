@@ -11,10 +11,17 @@ const PALETTES={
 };
 const defaults={palette:'ocean',layout:'sectors',spacing:100,node_size:100,glow:55,links:55,motion:100,labels:true,stars:true,rings:true,highlight:true,slots:true,records:true};
 let prefs={...defaults},savedPrefs={...defaults},settingsLoaded=false;
-let colors={...PALETTES.ocean};
+const COURT_COLORS={guard:'#e6ab72',librarian:'#b7a3ef',scout:'#6bcfa4',advisor:'#de94b8'};
+const knowledgeNodes=()=>Array.isArray(atlas?.knowledge_graph?.nodes)?atlas.knowledge_graph.nodes:[];
+const extrasFor=a=>knowledgeNodes().filter(n=>n.agent===a.id&&['document','shared'].includes(n.kind)).map(n=>({id:n.id,text:n.label,knowledgeKind:n.kind}));
+const memoryRecords=a=>[...(a.memory||[]),...extrasFor(a)].slice(0,12);
+const COURT_SYMBOLS={maid:'狐',guard:'盾',librarian:'書',scout:'望',advisor:'智'};
+let colors={...PALETTES.ocean,...COURT_COLORS};
+const expandedBranches=new Set(), collapsedBranches=new Set();
+const branchVisible=id=>(prefs.records&&!collapsedBranches.has(id))||expandedBranches.has(id);
 const ringdialog=$('ringdialog');
-$('ringexpand').onclick=()=>{prefs.records=true;settingsControls();applyPrefs()};
-$('ringcollapse').onclick=()=>{prefs.records=false;settingsControls();applyPrefs()};
+$('ringexpand').onclick=()=>{expandedBranches.clear();collapsedBranches.clear();prefs.records=true;settingsControls();applyPrefs()};
+$('ringcollapse').onclick=()=>{expandedBranches.clear();collapsedBranches.clear();prefs.records=false;settingsControls();applyPrefs()};
 $('ringcenter').onclick=()=>{box=base();applyBox()};
 $('ringexport').onclick=async()=>{
  const b=$('ringexport');b.disabled=true;$('ringstatus').textContent='Готовлю PNG…';
@@ -40,7 +47,7 @@ $('ringsearch').oninput=()=>{
 };
 
 function applyPrefs(){
- colors={...PALETTES[prefs.palette]};
+ colors={...PALETTES[prefs.palette],...COURT_COLORS};
  document.body.dataset.mapPalette=prefs.palette;
  map.dataset.flowSpeed=String(prefs.motion);
  // CSS variables are fixed by a finite palette and bounded values; no user HTML.
@@ -59,7 +66,7 @@ function settingsControls(){
   row.append(caption,value,input);$('ringsliders').append(row)
  }
  $('ringtoggles').replaceChildren();for(const [k,label] of [['labels','Подписи'],['stars','Звёздный фон'],['rings','Кольца и деления'],['highlight','Подсветка связей'],['slots','Пустые позиции'],['records','Реальные записи']]){
-  const row=el('label','ringswitch'),input=el('input');input.type='checkbox';input.id='ring-'+k;input.checked=prefs[k];input.onchange=()=>{prefs[k]=input.checked;applyPrefs()};row.append(input,el('span','',label));$('ringtoggles').append(row)
+  const row=el('label','ringswitch'),input=el('input');input.type='checkbox';input.id='ring-'+k;input.checked=prefs[k];input.onchange=()=>{if(k==='records'){expandedBranches.clear();collapsedBranches.clear()}prefs[k]=input.checked;applyPrefs()};row.append(input,el('span','',label));$('ringtoggles').append(row)
  }
 }
 async function openRingSettings(){
@@ -77,7 +84,7 @@ document.addEventListener('keydown',e=>{if(view==='atlas'&&!document.querySelect
 let atlas=null,selected='empress',view='atlas',box=base(),nodes=new Map(),edges=[],refreshSeq=0,drag=null,dragged=false,signature='',previousNodeIds=new Set(),inspectorOpen=false;
 const svg=(tag,attrs={},parent)=>{const a=document.createElementNS(NS,tag);for(const [k,v] of Object.entries(attrs))a.setAttribute(k,String(v));if(parent)parent.append(a);return a};
 const addNode=(id,x,y,r,color,label,kind,agentId=null,record=null)=>{const n={id,x,y,r:r*prefs.node_size/100,color,label,kind,agentId,record};nodes.set(id,n);return n};
-const link=(a,b,color,active=false)=>edges.push({a,b,color,active});
+const link=(a,b,color,active=false,kind='structure')=>edges.push({a,b,color,active,kind});
 const short=(s,n=28)=>s.length>n?s.slice(0,n-1)+'…':s;
 const pad=n=>String(n).padStart(2,'0');
 function applyBox(){map.setAttribute('viewBox',Object.values(box).join(' '))}
@@ -113,62 +120,94 @@ function showView(which,id){
 }
 $('atlasnav').onclick=()=>showView('atlas');$('chatnav').onclick=()=>showView('chat');
 let sectorGuides=[];
-function packedCells(kind,theta){
- // Two or three narrow radial columns of slots, varied depth by branch.
- // They are empty positions, not invented data. Real records occupy the first positions.
- const spec={canon:[5,6],memory:[8,11],lessons:[6,8],work:[7,9]}[kind], [cols,rows]=spec;
- const pts=[];
- for(let row=0;row<rows;row++){
-  for(let col=0;col<cols;col++){
-   let step=(col-(cols-1)/2)*3.1;
-   if(cols>=6)step+=(col<cols/2?-1.8:1.8); // visual gap between narrow packs
-   pts.push({r:130+row*7.4,angle:theta+step})
-  }
+function packedCells(kind,theta,width){
+ // The number of empty decorative positions depends on sector width. Six kernels
+ // share the inner ring; individual records remain actual selectable database rows.
+ const dense=width>=36, spec=dense?{canon:[5,6],memory:[8,11],lessons:[6,8],work:[7,9]}:{canon:[3,7],memory:[3,10],lessons:[3,8],work:[3,9]};
+ const [cols,rows]=spec[kind],pts=[];
+ for(let row=0;row<rows;row++)for(let col=0;col<cols;col++){
+  let step=(col-(cols-1)/2)*(dense?3.1:3.9);
+  if(dense&&cols>=6)step+=(col<cols/2?-1.8:1.8);
+  pts.push({r:130+row*(dense?7.4:8.6),angle:theta+step})
  }
  return pts
 }
-
+const activeCourt=()=>Array.isArray(atlas?.court)?atlas.court.filter(t=>t.status==='pending'):[];
+const executing=r=>r.status==='pending'&&!activeCourt().some(t=>t.id===r.id&&!t.steps?.some(step=>step.agent==='empress'&&step.status==='pending'));
+function runningCount(counts){const active=activeCourt(),ids=new Set(active.flatMap(t=>[t.id,...(t.steps||[]).map(s=>s.request_id)]));const courtRows=atlas.agents.flatMap(a=>a.requests||[]).filter(r=>r.status==='pending'&&ids.has(r.id)).length;return Math.max(0,counts.pending-courtRows)+active.length}
 function buildNodes(){
  nodes=new Map();edges=[];sectorGuides=[];
  const b=base(),cx=b.w/2,cy=b.h/2,scale=prefs.spacing/100,mode=prefs.layout;
  const polar=(r,a,ox=cx,oy=cy)=>[ox+Math.cos(a*Math.PI/180)*r,oy+Math.sin(a*Math.PI/180)*r];
- const queen=atlas.agents.find(a=>a.id==='empress'),maid=atlas.agents.find(a=>a.id==='maid');
- const radial=mode==='sectors',queenRadius=radial?32:58;
- const root=addNode(queen.id,cx,cy,queenRadius,colors.empress,'Тэнка','agent',queen.id);
- let mpos=radial?polar(310*scale,90):mode==='circles'?[cx,cy+200*scale]:mode==='hex'?[cx+255*scale,cy]:mode==='grid'?[cx+255*scale,cy]:mode==='network'?[cx+225*scale,cy+80*scale]:polar(260*scale,0);
- addNode(maid.id,mpos[0],mpos[1],radial?14:27,colors.maid,maid.name,'agent',maid.id);
- link(root.id,maid.id,colors.maid,false);
- for(const a of atlas.agents){
-  const empress=a.id==='empress',owner=nodes.get(a.id);
-  const defs=[['canon','Канон',[],1],['memory','Память',a.memory,a.counts.memory],['lessons','Развитие',a.lessons,a.counts.lessons],['work','Работа',a.requests,a.counts.requests]];
-  const angles=radial?(empress?[-157.5,-112.5,-67.5,-22.5]:[22.5,67.5,112.5,157.5]):empress?[-135,-45,45,135]:[-62,-23,23,62];
+ const queen=atlas.agents.find(a=>a.id==='empress');
+ const roster=queen?[queen,...atlas.agents.filter(a=>a.id!==queen.id)]:atlas.agents;
+ const radial=mode==='sectors',queenRadius=radial?32:28,sectorWidth=360/Math.max(1,roster.length),branchWidth=sectorWidth/4;
+ const guides=new Map(),routeEdges=[],knowledgeIds=new Map();
+ for(let index=0;index<roster.length;index++){
+  const a=roster[index],main=a.id==='empress',theta=radial||main?-90+index*sectorWidth:-90+(index-1)*360/Math.max(1,roster.length-1);
+  let x=cx,y=cy;
+  if(!main){
+   if(radial){[x,y]=polar(278*scale,theta)}
+   else if(mode==='grid'){
+    const grid=[[285,-175],[285,175],[0,225],[-285,175],[-285,-175]];
+    const point=grid[(index-1)%grid.length];[x,y]=[cx+point[0]*scale,cy+point[1]*scale]
+   }else if(mode==='hex'){[x,y]=polar(230*scale,theta+18)}
+   else if(mode==='circles'){[x,y]=polar(230*scale,theta+36)}
+   else if(mode==='network'){const q=(index%2?230:224)*scale;[x,y]=polar(q,theta+((index%2)?3:-3));x=cx+(x-cx)*1.22}
+   else{[x,y]=polar(230*scale,theta+9);x=cx+(x-cx)*1.35}
+  }
+  addNode(a.id,x,y,main?queenRadius:radial?15:19,colors[a.id]||colors.maid,a.name,'agent',a.id);
+  guides.set(a.id,{theta,index});knowledgeIds.set('agent:'+a.id,a.id)
+ }
+ // An active, persisted step is the only source of inter-agent animation.
+ for(const t of activeCourt()){
+  for(const step of (Array.isArray(t.steps)?t.steps:[])){
+   if(step.status!=='pending'||!nodes.has(step.agent))continue;
+   if(step.agent==='empress'){
+    for(const report of t.steps.filter(r=>r.agent!=='empress'&&r.status==='complete'&&nodes.has(r.agent)))routeEdges.push({from:report.agent,to:'empress'})
+   }else routeEdges.push({from:'empress',to:step.agent})
+  }
+ }
+ for(const a of roster.filter(a=>a.id!=='empress')){
+  const active=routeEdges.some(r=>r.to===a.id||r.from===a.id);
+  if(queen&&!active)link(queen.id,a.id,colors[a.id]||colors.maid)
+ }
+ for(const edge of routeEdges)link(edge.from,edge.to,colors[edge.from==='empress'?edge.to:edge.from]||colors.work,true,'court');
+ for(const a of roster){
+  const owner=nodes.get(a.id),{theta:heading}=guides.get(a.id);
+  const defs=[['canon','Канон',[],1],['memory','Память',memoryRecords(a),a.counts.memory+extrasFor(a).length],['lessons','Развитие',a.lessons||[],a.counts.lessons],['work','Работа',a.requests||[],a.counts.requests]];
   for(let i=0;i<defs.length;i++){
-   const [kind,label,records,count]=defs[i],id=a.id+':'+kind,theta=angles[i];
-   let bx,by,dist=(empress?185:142)*scale;
+   const [kind,label,raw,count]=defs[i],records=raw.slice(0,12),id=a.id+':'+kind;
+   const theta=radial?heading+(i-1.5)*branchWidth:heading+45+i*90;
+   let bx,by;
    if(radial){[bx,by]=polar(232*scale,theta)}
-   else if(mode==='hex'){[bx,by]=polar((empress?155:118)*scale,empress?[-140,-70,140,70][i]:[-70,-25,25,70][i],owner.x,owner.y)}
-   else if(mode==='grid'){bx=owner.x+(i%2===0?-1:1)*105*scale;by=owner.y+(i<2?-1:1)*145*scale}
-   else if(mode==='circles'){[bx,by]=polar((empress?135:98)*scale,empress?[-150,-90,-30,180][i]:[30,75,105,150][i],owner.x,owner.y)}
-   else if(mode==='network'){[bx,by]=polar(dist,theta+(i%2?7:-7),owner.x,owner.y)}
-   else{[bx,by]=polar(dist,theta,owner.x,owner.y)}
-   addNode(id,bx,by,radial?4:15,colors[kind],label+' · '+count,kind,a.id);
-   link(owner.id,id,colors[kind],kind==='work'&&a.counts.pending>0);
-   const cells=radial?packedCells(kind,theta):null;
-   if(radial)sectorGuides.push({agent:a.id,id,kind,theta,color:colors[kind],occupied:prefs.records?Math.min(records.length,12):0,count,cells,recordIds:prefs.records?records.map(r=>id+':'+r.id):[]});
-   if(!prefs.records)continue;
+   else{[bx,by]=polar(61*scale,theta,owner.x,owner.y)}
+   addNode(id,bx,by,radial?4:6,colors[kind],label+' · '+count,kind,a.id);
+   link(owner.id,id,colors[kind],kind==='work'&&records.some(executing));
+   const visible=branchVisible(id),cells=radial?packedCells(kind,theta,branchWidth):null;
+   if(radial)sectorGuides.push({agent:a.id,id,kind,theta,width:branchWidth,color:colors[kind],occupied:visible?records.length:0,count,cells,recordIds:visible?records.map(r=>id+':'+r.id):[]});
+   if(!visible)continue;
    records.forEach((r,j)=>{
     let px,py;
     if(radial){const cell=cells[j];[px,py]=polar(cell.r*scale,cell.angle)}
-    else{const angle=(Math.PI+(j%4+.5)*Math.PI/4),radius=40+Math.floor(j/4)*20;px=bx+Math.cos(angle)*radius;py=by+Math.sin(angle)*radius}
-    px=Math.max(15,Math.min(b.w-15,px));py=Math.max(15,Math.min(b.h-15,py));
-    const recKind=kind==='memory'?'memory-record':kind==='lessons'?'lesson-record':'request-record';
+    else{const [dx,dy]=polar((76+Math.floor(j/4)*9)*scale,theta,owner.x,owner.y),[tx,ty]=polar((j%4-1.5)*9*scale,theta+90,dx,dy);px=tx;py=ty}
+    px=Math.max(9,Math.min(b.w-9,px));py=Math.max(9,Math.min(b.h-9,py));
+    const recKind=r.knowledgeKind?'knowledge-record':kind==='memory'?'memory-record':kind==='lessons'?'lesson-record':'request-record';
     const color=kind==='work'&&r.status==='unknown'?'#dca367':colors[kind],recId=id+':'+r.id;
-    addNode(recId,px,py,kind==='work'&&r.status==='pending'?7:radial?3.25:4.7,color,short(r.text||r.question||'',24),recKind,a.id,r);
-    link(id,recId,color,kind==='work'&&r.status==='pending')
+    addNode(recId,px,py,kind==='work'&&executing(r)?2.6:2.2,color,short(r.text||r.question||'',24),recKind,a.id,r);
+    link(id,recId,color,kind==='work'&&executing(r));
+    knowledgeIds.set(r.knowledgeKind?r.id:({memory:'memory:',lessons:'lesson:',work:'request:'}[kind])+r.id,recId)
    })
   }
  }
+ // Source-backed links, not guessed similarities: show only endpoints actually on this view.
+ if(Array.isArray(atlas.knowledge_graph?.links))for(const e of atlas.knowledge_graph.links){
+  const from=knowledgeIds.get(e.source),to=knowledgeIds.get(e.target);
+  if(!from||!to||from===to||!['evidence','published','adopted'].includes(e.kind))continue;
+  if(!edges.some(k=>k.a===from&&k.b===to))link(from,to,colors.memory,false,'knowledge')
+ }
 }
+function outerRecord(s,j){return {r:299+Math.floor(j/4)*11,angle:s.theta+(j%4-1.5)*Math.min(3.1,s.width/4)}}
 function drawGraph(){
  buildNodes();const oldIds=previousNodeIds;previousNodeIds=new Set(nodes.keys());map.replaceChildren();
  const defs=svg('defs',{},map);
@@ -182,7 +221,7 @@ function drawGraph(){
  const radial=prefs.layout==='sectors',scale=prefs.spacing/100,polar=(r,a)=>[cx+Math.cos(a*Math.PI/180)*r*scale,cy+Math.sin(a*Math.PI/180)*r*scale];
  const arc=(r,from,to)=>{const a=polar(r,from),b=polar(r,to);return 'M '+a[0]+' '+a[1]+' A '+(r*scale)+' '+(r*scale)+' 0 0 1 '+b[0]+' '+b[1]};
  // Empty slots are a faint visual scaffolding, never clickable data or graph counts.
- const ringRadii=radial?[[40,.22,''],[94,.19,''],[305,.09,''],[347,.17,''],[375,.13,'']]:[[94,.29,''],[185,.22,''],[260,.14,'3 9'],[325,.11,''],[369,.09,'']];
+ const ringRadii=radial?[[40,.22,''],[94,.19,''],[278,.13,''],[315,.09,''],[333,.17,'']]:[[94,.29,''],[185,.22,''],[260,.14,'3 9'],[325,.11,''],[369,.09,'']];
  for(const [r,opacity,dash] of ringRadii)svg('circle',{cx,cy,r:r*scale,fill:'none',stroke:'#9baeb7','stroke-width':.8,opacity,'stroke-dasharray':dash},guides);
  if(radial){
   for(const s of sectorGuides){
@@ -193,15 +232,11 @@ function drawGraph(){
      const cell=s.cells[i],[x,y]=polar(cell.r,cell.angle);
      svg('circle',{cx:x,cy:y,r:1.55,fill:s.color,opacity:.22,class:'empty-slot'},guides)
     }
-    // Outer clusters of outlined positions, visually separate from real icons.
-    for(let row=0;row<3;row++){
-     for(let col=0;col<8;col++){
-      const index=row*8+col;
-      if(index===11||index<s.occupied)continue;
-      const a=s.theta+(col-3.5)*3.6+(row%2?1.8:0),[x,y]=polar(325+row*16,a);
-      svg('circle',{cx:x,cy:y,r:5.7,fill:'none',stroke:s.color,'stroke-width':.8,opacity:.25,class:'empty-slot'},guides);
-      svg('circle',{cx:x,cy:y,r:1.05,fill:s.color,opacity:.22,class:'empty-slot'},guides)
-     }
+    // Three narrow rows of real positions; the central shortcut remains separate.
+    for(let i=0;i<12;i++){
+     if(i<s.occupied)continue;
+     const pos=outerRecord(s,i),[x,y]=polar(pos.r,pos.angle);
+     svg('circle',{cx:x,cy:y,r:3.2,fill:'none',stroke:s.color,'stroke-width':.7,opacity:.25,class:'empty-slot'},guides)
     }
    }
   }
@@ -212,28 +247,28 @@ function drawGraph(){
    if(!['canon','memory','lessons','work'].includes(n.kind))continue;
    const owner=nodes.get(n.agentId),r=Math.hypot(n.x-owner.x,n.y-owner.y),theta=Math.atan2(n.y-owner.y,n.x-owner.x);
    if(prefs.layout==='hex'){
-     const points=Array.from({length:6},(_,i)=>(n.x+61*Math.cos(i*Math.PI/3))+','+(n.y+61*Math.sin(i*Math.PI/3))).join(' ');
+     const points=Array.from({length:6},(_,i)=>(n.x+29*Math.cos(i*Math.PI/3))+','+(n.y+29*Math.sin(i*Math.PI/3))).join(' ');
      svg('polygon',{points,stroke:n.color,'stroke-width':.9,fill:n.color,'fill-opacity':.035,opacity:.4},guides)
-   }else if(prefs.layout==='circles')svg('circle',{cx:n.x,cy:n.y,r:46,stroke:n.color,'stroke-width':.9,fill:'none',opacity:.28},guides);
+   }else if(prefs.layout==='circles')svg('circle',{cx:n.x,cy:n.y,r:27,stroke:n.color,'stroke-width':.9,fill:'none',opacity:.28},guides);
    else{const a=theta-.135,d=theta+.135;svg('path',{d:'M '+(owner.x+r*Math.cos(a))+' '+(owner.y+r*Math.sin(a))+' A '+r+' '+r+' 0 0 1 '+(owner.x+r*Math.cos(d))+' '+(owner.y+r*Math.sin(d)),stroke:n.color,'stroke-width':2,fill:'none',opacity:.3},guides)}
   }
  }
  const links=svg('g',{'aria-hidden':'true'},map);
- for(const e of edges){const a=nodes.get(e.a),b=nodes.get(e.b);const mx=(a.x+b.x)/2,my=(a.y+b.y)/2;const d='M '+a.x+' '+a.y+' Q '+(mx+(b.y-a.y)*.07)+' '+(my-(b.x-a.x)*.07)+' '+b.x+' '+b.y;
-  svg('path',{d,stroke:e.color,class:'graph-link',fill:'none',opacity:(prefs.layout==='sectors'?.17:1)*prefs.links/100,'data-from':e.a,'data-to':e.b},links);
-  if(e.active&&prefs.motion>0)svg('path',{d,stroke:e.color,class:'graph-flow',fill:'none','data-from':e.a,'data-to':e.b},links).style.animationDuration=(140/prefs.motion)+'s'
+ for(const e of edges){const a=nodes.get(e.a),b=nodes.get(e.b);if(!a||!b)continue;const mx=(a.x+b.x)/2,my=(a.y+b.y)/2;const d='M '+a.x+' '+a.y+' Q '+(mx+(b.y-a.y)*.07)+' '+(my-(b.x-a.x)*.07)+' '+b.x+' '+b.y;
+  svg('path',{d,stroke:e.color,class:'graph-link',fill:'none',opacity:(prefs.layout==='sectors'?.17:1)*prefs.links/100,'data-from':e.a,'data-to':e.b,'data-route':e.kind},links);
+  if(e.active&&prefs.motion>0)svg('path',{d,stroke:e.color,class:'graph-flow',fill:'none','data-from':e.a,'data-to':e.b,'data-route':e.kind},links).style.animationDuration=(140/prefs.motion)+'s'
  }
  if(radial){
   const shortcuts=svg('g',{class:'outer-shortcuts','aria-label':'Внешние значки разделов'},map);
   for(const s of sectorGuides){
-   const positions=[{id:s.id,r:341,angle:s.theta},...s.recordIds.map((id,j)=>({id,r:325+Math.floor(j/8)*16,angle:s.theta+(j%8-3.5)*3.6}))];
+   const positions=[{id:s.id,r:333,angle:s.theta},...s.recordIds.map((id,j)=>({id,...outerRecord(s,j)}))];
    for(const pos of positions){
     const n=nodes.get(pos.id);if(!n)continue;const [x,y]=polar(pos.r,pos.angle);
     const g=svg('g',{'data-shortcut':pos.id,class:'outer-shortcut',role:'button',tabindex:'0','aria-label':n.label},shortcuts);
     svg('title',{},g).textContent=n.label;
-    svg('circle',{cx:x,cy:y,r:9,fill:'#07131c',stroke:s.color,'stroke-width':1.2},g);
+    svg('circle',{cx:x,cy:y,r:pos.id===s.id?8:3.5,fill:colors.bg,stroke:s.color,'stroke-width':1.2},g);
     const t=svg('text',{x,y:y+3.2,'text-anchor':'middle',fill:s.color,class:'outer-symbol'},g);
-    t.textContent=pos.id===s.id?({canon:'◇',memory:'▤',lessons:'↑',work:'◉'}[s.kind]):'·';
+    t.textContent=pos.id===s.id?({canon:'◇',memory:'▤',lessons:'↑',work:'◉'}[s.kind]):'';
     const open=()=>{selected=pos.id;setInspector(true);inspect();markLinks(pos.id)};
     g.addEventListener('click',open);g.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();open()}});
     g.addEventListener('pointerenter',()=>markLinks(pos.id));g.addEventListener('pointerleave',()=>markLinks(inspectorOpen?selected:null))
@@ -244,8 +279,8 @@ function drawGraph(){
   const main=n.id==='empress',big=n.kind==='agent',branch=['canon','memory','lessons','work'].includes(n.kind);
   const g=svg('g',{'data-node':n.id,tabindex:'0',role:'button','aria-label':n.label,class:'graph-node'+(selected===n.id?' selected':'')+(!oldIds.has(n.id)?' newborn':'')},map);
   svg('title',{},g).textContent=big?n.label+' · открыть личный чат':n.label;
-  svg('circle',{cx:n.x,cy:n.y,r:Math.max(n.r*1.6,20),fill:'transparent'},g);
-  if((big||branch)&&(!radial||main)){svg('circle',{cx:n.x,cy:n.y,r:n.r+10,stroke:n.color,'stroke-width':'.7',opacity:'.45',fill:'none'},g);svg('circle',{cx:n.x,cy:n.y,r:n.r+20,stroke:n.color,'stroke-width':'.5',opacity:'.16',fill:'none','stroke-dasharray':'3 7'},g)}
+  svg('circle',{cx:n.x,cy:n.y,r:big?Math.max(n.r*1.2,17):branch?Math.max(n.r*1.3,9):Math.max(n.r,3.1),fill:'transparent'},g);
+  if((big||branch)&&(!radial||main)){svg('circle',{cx:n.x,cy:n.y,r:n.r+(big?9:5),stroke:n.color,'stroke-width':'.7',opacity:'.45',fill:'none'},g);svg('circle',{cx:n.x,cy:n.y,r:n.r+(big?16:9),stroke:n.color,'stroke-width':'.5',opacity:'.16',fill:'none','stroke-dasharray':'3 7'},g)}
   if(main&&!radial)svg('circle',{cx:n.x,cy:n.y,r:n.r*2.15,fill:'url(#central-glow)'},g);else if(!radial||(!branch&&!main))svg('circle',{cx:n.x,cy:n.y,r:n.r*1.6,fill:n.color,opacity:(big?.35:.32)*prefs.glow/55,filter:'url(#halo)'},g);
   if(big&&!radial){for(let i=0;i<8;i++){const t=i*Math.PI/4;svg('line',{x1:n.x+Math.cos(t)*(n.r+4),y1:n.y+Math.sin(t)*(n.r+4),x2:n.x+Math.cos(t)*(n.r+25),y2:n.y+Math.sin(t)*(n.r+25),stroke:n.color,opacity:i%2?.2:.48,'stroke-width':i%2?.6:1},g)}}
   svg('circle',{cx:n.x,cy:n.y,r:n.r,fill:'#18131b',stroke:n.color,'stroke-width':big?1.7:1.1,class:'node-outline'},g);
@@ -256,13 +291,13 @@ function drawGraph(){
    svg('path',{d:'M -28 19 L -34 -13 L -17 -2 L 0 -29 L 17 -2 L 34 -13 L 28 19 Z M -28 26 H 28',transform:'scale('+k+')'},c);
    svg('path',{d:'M 0 -12 L 7 -3 L 0 7 L -7 -3 Z',transform:'scale('+k+')',fill:n.color},c);
    for(const [x,y] of [[-34,-13],[0,-29],[34,-13]])svg('circle',{cx:x*k,cy:y*k,r:2.5,fill:n.color},c);
-  }else if(big){const sig=svg('text',{x:n.x,y:n.y+5,'text-anchor':'middle',class:'core-symbol',fill:'#22171a'},g);sig.textContent='狐'}
-  if((big||branch)&&prefs.labels){const t=svg('text',{x:n.x,y:n.y+n.r+(radial?14:24),'text-anchor':'middle',fill:n.color,class:main?'queen-label':radial?'radial-label':big?'core-label':'branch-label'},g);t.textContent=radial?n.label.toUpperCase():n.label}
+  }else if(big){const sig=svg('text',{x:n.x,y:n.y+4,'text-anchor':'middle',class:'core-symbol',fill:colors.bg},g);sig.textContent=COURT_SYMBOLS[n.id]||'◇'}
+  if((big||branch)&&prefs.labels){const t=svg('text',{x:n.x,y:n.y+n.r+(radial?14:24),'text-anchor':'middle',fill:n.color,class:main?'queen-label':'radial-label'},g);t.textContent=branch?({canon:'Канон',memory:'Память',lessons:'Рост',work:'Работа'}[n.kind]+' · '+(Number(n.label.split(' · ').at(-1))>=100?'99+':n.label.split(' · ').at(-1))):n.label}
   const choose=()=>{if(big){showView('chat',n.agentId);return}selected=n.id;setInspector(true);map.querySelectorAll('[data-node]').forEach(x=>x.classList.toggle('selected',x.dataset.node===selected));document.querySelectorAll('[data-branch]').forEach(x=>x.classList.toggle('active',x.dataset.branch===selected));inspect();markLinks(n.id);};
   g.addEventListener('pointerenter',()=>markLinks(n.id));g.addEventListener('pointerleave',()=>markLinks(inspectorOpen?selected:null));g.addEventListener('click',choose);if(big)g.addEventListener('contextmenu',e=>{e.preventDefault();selected=n.id;setInspector(true);inspect()});g.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();choose()}});
  }
  const counts=atlas.agents.reduce((acc,a)=>({memory:acc.memory+a.counts.memory,lessons:acc.lessons+a.counts.lessons,requests:acc.requests+a.counts.requests,pending:acc.pending+a.counts.pending}),{memory:0,lessons:0,requests:0,pending:0});
- $('graphstats').textContent=nodes.size+' узлов · '+edges.length+' связей · '+counts.pending+' в работе';
+ $('graphstats').textContent=nodes.size+' узлов · '+edges.length+' связей · '+runningCount(counts)+' в работе';
  $('atlasagents').replaceChildren();for(const a of atlas.agents){
   const block=el('section','railgroup'),b=el('button','atlas-agent');b.type='button';b.dataset.atlasAgent=a.id;
   const sphere=el('span','dot '+(a.id==='empress'?'amber':'rose'));const words=el('span');words.append(el('strong','',a.name),el('small','',a.role));b.append(sphere,words,el('span','rail-arrow','→'));b.onclick=()=>showView('chat',a.id);block.append(b);
@@ -278,29 +313,44 @@ function inspect(){
  if(!atlas||!inspectorOpen)return;const n=nodes.get(selected)||nodes.get('empress'),body=$('inspectbody');body.replaceChildren();
  const a=atlas.agents.find(x=>x.id===n.agentId);
  $('inspecttitle').textContent=n.kind==='court'?'Императорский двор':n.kind==='agent'?a.name:n.label;
- $('inspectdesc').textContent=n.kind==='court'?'Два изолированных ядра. Связи показывают структуру, а движение — выполняющийся запрос.':a.role+' · '+a.name;
+ $('inspectdesc').textContent=n.kind==='court'?atlas.agents.length+' независимых ядер. Движение показывает фактические выполняющиеся поручения.':a.role+' · '+a.name;
  function entry(title,desc,action){const d=el('div','inspectentry');d.append(el('strong','',title),el('p','',desc));if(action)d.append(action);body.append(d)}
  const openChat=()=>showView('chat',a.id);
+ const openRecord=id=>{const branch=id.split(':').slice(0,2).join(':');expandedBranches.add(branch);collapsedBranches.delete(branch);selected=id;drawGraph();inspect()};
+ const branchToggle=()=>{if(!['memory','lessons','work'].includes(n.kind))return;const id=n.id;body.append(button(branchVisible(id)?'Свернуть записи на карте':'Раскрыть записи на карте',()=>{if(branchVisible(id)){expandedBranches.delete(id);collapsedBranches.add(id)}else{expandedBranches.add(id);collapsedBranches.delete(id)}drawGraph();inspect()}))};
+ function courtEntries(){for(const task of (Array.isArray(atlas.court)?atlas.court:[]).filter(t=>a.id==='empress'||t.steps?.some(x=>x.agent===a.id)).slice(0,6)){
+  const steps=Array.isArray(task.steps)?task.steps:[],scope=a.id==='empress'?steps:steps.filter(x=>x.agent===a.id);
+  const d=el('details','inspectentry'),summary=el('summary','',statusText(task.status)+' · '+short(task.question||'Поручение',48));d.append(summary);
+  for(const step of scope){const role=atlas.agents.find(x=>x.id===step.agent)?.name||step.agent;d.append(el('strong','',role+' · '+statusText(step.status)));const msg=step.report||step.error;if(msg)d.append(el('p','',msg))}
+  body.append(d)
+ }}
  if(n.kind==='court'){
   for(const a of atlas.agents)entry(a.name,a.description,button('Открыть ядро',()=>{selected=a.id;drawGraph();inspect()}));
  }else if(n.kind==='agent'){
   entry('Личная память',a.counts.memory+' подтверждённых записей');entry('Развитие',a.counts.lessons+' уроков из реальных результатов');entry('Работа',a.counts.complete+' завершено · '+a.counts.pending+' выполняется · '+a.counts.unknown+' не подтверждено');
+  const growth=atlas.growth?.[a.id]||a.growth;
+  if(growth&&typeof growth==='object'){const stats=Object.entries(growth).filter(([k,v])=>typeof v==='number'&&Number.isFinite(v));if(stats.length)entry('Подтверждённое развитие',stats.map(([k,v])=>({helped:'Помогло',failed:'Не помогло',shared:'Передано',completed:'Завершено',confirmed:'Подтверждено',received:'Освоено',available:'Доступно',documents:'Документы'}[k]||k)+': '+v).join(' · '))}
+  if(a.id==='empress')entry('Совет','Императрица собирает результаты поручений и формирует итог.');
+  courtEntries();
   body.append(button('Открыть личный чат ↗',openChat,'gold'));
+  if(typeof window.openCourtTools==='function')body.append(button('Знания и инструменты',()=>window.openCourtTools(a.id)));
  }else if(n.kind==='canon'){entry('Защищённый характер',a.description);entry('Развитие без подмены личности','Уроки не переписывают канон.');body.append(button('Личный чат',openChat))}
  else if(n.kind==='memory'){
-  if(!a.memory.length)entry('Пока пусто','Добавь запись в личном чате — она сразу появится на карте.');
-  for(const r of a.memory)entry(short(r.text,46),'Личная запись',button('Показать',()=>{selected=a.id+':memory:'+r.id;drawGraph();inspect()}));
-  body.append(button('Открыть память',openChat,'gold'))
- }else if(n.kind==='memory-record'){entry('Личная запись',n.record.text);body.append(button('Редактировать в чате',openChat))}
+  if(!memoryRecords(a).length)entry('Пока пусто','Добавь запись в личном чате — она сразу появится на карте.');
+  for(const r of memoryRecords(a))entry(short(r.text,46),r.knowledgeKind==='document'?'Локальный документ':r.knowledgeKind==='shared'?'Общий опыт':'Личная запись',button('Показать',()=>openRecord(a.id+':memory:'+r.id)));
+  branchToggle();body.append(button('Открыть память',openChat,'gold'))
+ }else if(n.kind==='knowledge-record'){entry(n.record.knowledgeKind==='document'?'Локальный документ':'Опубликованный опыт',n.record.text);if(typeof window.openCourtTools==='function')body.append(button('Открыть библиотеку',()=>window.openCourtTools(a.id),'gold'))}
+ else if(n.kind==='memory-record'){entry('Личная запись',n.record.text);body.append(button('Редактировать в чате',openChat))}
  else if(n.kind==='lessons'){
   if(!a.lessons.length)entry('Пока нет подтверждённых уроков','Открой завершённый запрос в ветви «Работа», оцени результат и сохрани урок.');
-  for(const r of a.lessons)entry(r.outcome==='helped'?'Удачный подход':'Неудачный подход',short(r.text,90),button('Показать',()=>{selected=a.id+':lessons:'+r.id;drawGraph();inspect()}));
+  for(const r of a.lessons)entry(r.outcome==='helped'?'Удачный подход':'Неудачный подход',short(r.text,90),button('Показать',()=>openRecord(a.id+':lessons:'+r.id)));branchToggle();
  }else if(n.kind==='lesson-record'){
   entry(n.record.outcome==='helped'?'Помогло':'Не помогло',n.record.text);
+  if(['helped','failed'].includes(n.record.outcome))body.append(button('Поделиться с двором',async()=>{if(!confirm('Передать именно этот подтверждённый урок всем придворным?'))return;try{await api('share-lesson',{agent:a.id,id:n.record.id});entry('Опыт передан','Урок доступен в общей библиотеке.');window.dispatchEvent(new Event('atlas-update'))}catch(e){entry('Ошибка',e.message)}}));
   body.append(button('Отменить урок',async()=>{if(!confirm('Отменить сохранённый урок?'))return;try{atlas=await api('delete-lesson',{agent:a.id,id:n.record.id});signature='';selected=a.id+':lessons';renderAtlas()}catch(e){entry('Ошибка',e.message)}}))
  }else if(n.kind==='work'){
   if(!a.requests.length)entry('Пока нет поручений','Запросы к модели появятся здесь после отправки.');
-  for(const r of a.requests)entry(short(r.question,48),statusText(r.status),button('Подробности',()=>{selected=a.id+':work:'+r.id;drawGraph();inspect()}));
+  for(const r of a.requests)entry(short(r.question,48),statusText(r.status),button('Подробности',()=>openRecord(a.id+':work:'+r.id)));branchToggle();courtEntries();
  }else if(n.kind==='request-record'){
   const r=n.record;entry(statusText(r.status),r.question);if(r.error)entry('Причина',r.error);
   if(r.status==='complete'){
@@ -309,7 +359,7 @@ function inspect(){
   }
  }
 }
-function statusText(s){return {complete:'Завершено',pending:'В работе',unknown:'Результат неизвестен'}[s]||s}
+function statusText(s){return {complete:'Завершено',pending:'В работе',unknown:'Результат неизвестен',queued:'В очереди',cancelled:'Отменено'}[s]||s}
 function renderAtlas(){const sig=JSON.stringify(atlas);if(sig===signature)return;signature=sig;drawGraph();if(!nodes.has(selected))selected='empress';inspect()}
 async function refreshAtlas(){const seq=++refreshSeq;try{const data=await api('atlas');if(seq!==refreshSeq)return;atlas=data;renderAtlas()}catch(e){$('graphstats').textContent=e.message}}
 window.addEventListener('atlas-update',refreshAtlas);
