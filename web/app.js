@@ -26,7 +26,7 @@ function drawHistory(rows){
 }
 function drawMemory(rows){
  const m=$('memlist');m.replaceChildren();if(!rows.length)m.append(el('p','empty','Память пока пуста.'));
- for(const r of rows){const c=el('div','memorycard',r.text),tools=el('span','tools'),e=el('button','','Изменить'),d=el('button','','Удалить');e.type=d.type='button';e.onclick=()=>{editId=r.id;$('memtext').value=r.text;$('memsave').textContent='Сохранить изменения';$('cancelmem').hidden=false;$('memtext').focus()};d.onclick=async()=>{if(!confirm('Удалить эту запись из личной памяти?'))return;const a=agent;try{const out=await api('delete-memory',{agent:a,id:r.id});if(agent===a)drawMemory(out)}catch(x){$('status').textContent=x.message}};tools.append(e,d);c.append(tools);m.append(c)}
+ for(const r of rows){const c=el('div','memorycard',r.text),tools=el('span','tools'),e=el('button','','Изменить'),d=el('button','','Удалить');e.type=d.type='button';e.onclick=()=>{editId=r.id;$('memtext').value=r.text;$('memsave').textContent='Сохранить изменения';$('cancelmem').hidden=false;$('memtext').focus()};d.onclick=async()=>{if(!confirm('Удалить эту запись из личной памяти?'))return;const a=agent;try{const out=await api('delete-memory',{agent:a,id:r.id});if(agent===a)drawMemory(out);window.dispatchEvent(new Event('atlas-update'))}catch(x){$('status').textContent=x.message}};tools.append(e,d);c.append(tools);m.append(c)}
 }
 function clearEdit(){editId=null;$('memtext').value='';$('memsave').textContent='+ Сохранить';$('cancelmem').hidden=true;}
 async function switchAgent(id){
@@ -35,7 +35,7 @@ async function switchAgent(id){
  try{const [h,m]=await Promise.all([api('history',{agent:id}),api('memory',{agent:id})]);if(seq!==generation)return;drawHistory(h);drawMemory(m)}catch(e){if(seq===generation)$('status').textContent=e.message}
 }
 $('cancelmem').onclick=clearEdit;
-$('memform').onsubmit=async e=>{e.preventDefault();const a=agent;try{const out=await api('save-memory',{agent:a,text:$('memtext').value,id:editId});if(a===agent){clearEdit();drawMemory(out)}}catch(e){$('status').textContent=e.message}};
+$('memform').onsubmit=async e=>{e.preventDefault();const a=agent;try{const out=await api('save-memory',{agent:a,text:$('memtext').value,id:editId});if(a===agent){clearEdit();drawMemory(out);window.dispatchEvent(new Event("atlas-update"))}}catch(e){$('status').textContent=e.message}};
 $('settings').onclick=()=>$('settingsdialog').showModal();
 document.querySelectorAll('[data-close]').forEach(x=>x.onclick=()=>$(x.dataset.close).close());
 $('connect').onclick=async()=>{const b=$('connect');b.disabled=true;$('settingsstatus').textContent='Загружаю каталог…';try{state=await api('connect',{key:$('key').value});$('key').value='';drawState();$('settingsstatus').textContent='Каталог получен: '+state.models.length+' моделей'}catch(e){$('settingsstatus').textContent=e.message}finally{b.disabled=false}};
@@ -48,9 +48,9 @@ async function prepare(){
 }
 async function refreshPreview(){
  const epoch=++previewEpoch;prepared=null;$('confirm').disabled=true;$('previewstatus').textContent='Готовлю точный контекст…';$('previewtext').textContent='';
- try{const p=await api('preview',{agent,question:$('question').value,include_history:$('includehistory').checked,include_memory:$('includememory').checked});if(epoch!==previewEpoch)return;prepared=p;$('previewmodel').textContent=current().name+' · '+p.model;$('previewtext').textContent=p.messages.map(m=>m.role.toUpperCase()+':\n'+m.content).join('\n\n');$('confirm').disabled=false;$('previewstatus').textContent=''}catch(e){if(epoch===previewEpoch)$('previewstatus').textContent=e.message}
+ try{const p=await api('preview',{agent,question:$('question').value,include_history:$('includehistory').checked,include_memory:$('includememory').checked,include_lessons:$('includelessons').checked});if(epoch!==previewEpoch)return;prepared=p;$('previewmodel').textContent=current().name+' · '+p.model;$('previewtext').textContent=p.messages.map(m=>m.role.toUpperCase()+':\n'+m.content).join('\n\n');$('confirm').disabled=false;$('previewstatus').textContent=''}catch(e){if(epoch===previewEpoch)$('previewstatus').textContent=e.message}
 }
-$('prepare').onclick=prepare;$('includehistory').onchange=$('includememory').onchange=refreshPreview;
+$('prepare').onclick=prepare;$('includehistory').onchange=$('includememory').onchange=$('includelessons').onchange=refreshPreview;
 $('question').onkeydown=e=>{if(e.ctrlKey&&e.key==='Enter'){e.preventDefault();prepare()}};
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 async function monitor(p){
@@ -65,8 +65,8 @@ async function monitor(p){
   if((drafts[p.agent]||'').trim()===sent)drafts[p.agent]='';
   if(same){drawHistory(await api('history',{agent:p.agent}));$('status').textContent='Ответ сохранён'}
  }else $('status').textContent=r.error||'Результат не подтверждён';
- }catch(e){if(e.message==='Запрос не найден')localStorage.removeItem('tenka-pending');$('status').textContent=e.message+' Автоповтора нет.'}finally{pending=false;$('prepare').disabled=false}
+ }catch(e){if(e.message==='Запрос не найден')localStorage.removeItem('tenka-pending');$('status').textContent=e.message+' Автоповтора нет.'}finally{pending=false;$('prepare').disabled=false;window.dispatchEvent(new Event('atlas-update'))}
 }
-$('confirm').onclick=async()=>{if(!prepared||pending)return;const p={id:prepared.id,agent:prepared.agent,question:prepared.messages.at(-1).content};pending=true;$('confirm').disabled=true;$('prepare').disabled=true;try{localStorage.setItem('tenka-pending',JSON.stringify(p));$('previewdialog').close();await api('send',{agent:p.agent,id:p.id});await monitor(p)}catch(e){$('status').textContent=e.message+' Запрос не повторён.';try{await monitor(p)}catch(_){}finally{pending=false;$('prepare').disabled=false}}};
+$('confirm').onclick=async()=>{if(!prepared||pending)return;const p={id:prepared.id,agent:prepared.agent,question:prepared.messages.at(-1).content};pending=true;$('confirm').disabled=true;$('prepare').disabled=true;try{localStorage.setItem('tenka-pending',JSON.stringify(p));$('previewdialog').close();await api('send',{agent:p.agent,id:p.id});window.dispatchEvent(new Event('atlas-update'));await monitor(p)}catch(e){$('status').textContent=e.message+' Запрос не повторён.';try{await monitor(p)}catch(_){}finally{pending=false;$('prepare').disabled=false}}};
 async function init(){try{state=await api('state');await switchAgent('empress');let raw=localStorage.getItem('tenka-pending');if(raw){try{let p=JSON.parse(raw);await monitor(p)}catch(_){localStorage.removeItem('tenka-pending')}}}catch(e){$('status').textContent=e.message}}
 init();

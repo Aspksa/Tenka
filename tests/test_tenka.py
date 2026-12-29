@@ -74,6 +74,34 @@ class Tests(unittest.TestCase):
         m=self.a.save_memory("maid","old")[0]
         self.assertEqual(self.a.save_memory("maid","new",m["id"])[0]["text"],"new")
         self.assertEqual(self.a.delete_memory("maid",m["id"]),[])
+    def test_atlas_counts_and_confirmed_lessons(self):
+        self.ready()
+        self.a.save_memory("maid","Личная запись")
+        initial=self.a.atlas()["agents"]
+        self.assertEqual(initial[0]["counts"]["memory"],0)
+        self.assertEqual(initial[1]["counts"]["memory"],1)
+        p=self.a.preview("maid","Что помогло?",False,False)
+        self.a.send(p["id"],"maid")
+        self.assertEqual(self.a.atlas()["agents"][1]["counts"]["pending"],1)
+        with self.assertRaises(ValueError):self.a.save_lesson("maid",p["id"],"helped","Слишком рано")
+        self.finish(p["id"],"maid")
+        with self.assertRaises(ValueError):self.a.save_lesson("empress",p["id"],"helped","Чужой результат")
+        self.a.save_lesson("maid",p["id"],"helped","Урок только Мирай")
+        local=self.a.atlas()["agents"][1]
+        self.assertEqual(local["counts"]["lessons"],1)
+        self.assertEqual(local["counts"]["complete"],1)
+        self.assertEqual(self.a.atlas()["agents"][0]["counts"]["lessons"],0)
+        p2=self.a.preview("maid","Следующий вопрос",False,False,True)
+        self.assertIn("Урок только Мирай",json.dumps(p2,ensure_ascii=False))
+        p3=self.a.preview("empress","Следующий вопрос",False,False,True)
+        self.assertNotIn("Урок только Мирай",json.dumps(p3,ensure_ascii=False))
+        self.a.save_lesson("maid",p["id"],"failed","Уточнённый урок")
+        row=self.a.atlas()["agents"][1]["lessons"][0]
+        self.assertEqual(row["outcome"],"failed")
+        self.assertEqual(self.a.atlas()["agents"][1]["counts"]["lessons"],1)
+        self.a.delete_lesson("maid",row["id"])
+        self.assertEqual(self.a.atlas()["agents"][1]["counts"]["lessons"],0)
+        self.assertEqual(len(self.p.calls),1)
     def test_http(self):
         s=ThreadingHTTPServer(("127.0.0.1",0),handler(self.a));t=threading.Thread(target=s.serve_forever,daemon=True);t.start()
         url=f"http://127.0.0.1:{s.server_port}"
