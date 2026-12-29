@@ -47,11 +47,21 @@ with tempfile.TemporaryDirectory() as d:
             old_box=page.locator('#map').get_attribute('viewBox')
             page.locator("#zoomin").click();assert page.locator('#map').get_attribute('viewBox')!=old_box
             page.locator("#resetmap").click();assert page.locator('#map').get_attribute('viewBox')==old_box
-            page.screenshot(path=str(Path(os.getenv("TENKA_SCREENSHOT_DIR",d))/"Tenka-0.2-desktop.png"),full_page=True)
+            page.screenshot(path=str(Path(os.getenv("TENKA_SCREENSHOT_DIR",d))/"Tenka-0.3-detail.png"),full_page=True)
+            page.locator("#closeinspector").click()
+            expect(page.locator("#inspector")).to_be_hidden()
+            page.screenshot(path=str(Path(os.getenv("TENKA_SCREENSHOT_DIR",d))/"Tenka-0.3-desktop.png"),full_page=True)
+            page.locator('[data-branch="maid:lessons"]').click()
+            expect(page.locator('#inspectbody')).to_contain_text('Проверенный урок Мирай')
+            page.locator("#closeinspector").click()
+            page.locator('[data-atlas-agent=maid]').click()
+            expect(page.locator('#name')).to_have_text('Мирай')
+            page.screenshot(path=str(Path(os.getenv("TENKA_SCREENSHOT_DIR",d))/"Tenka-0.3-chat.png"),full_page=True)
+            page.locator("#atlasnav").click()
             for width in (390,320):
                 page.set_viewport_size({"width":width,"height":844});page.wait_for_timeout(100)
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"),width
-            page.screenshot(path=str(Path(os.getenv("TENKA_SCREENSHOT_DIR",d))/"Tenka-0.2-mobile.png"),full_page=True)
+            page.screenshot(path=str(Path(os.getenv("TENKA_SCREENSHOT_DIR",d))/"Tenka-0.3-mobile.png"),full_page=True)
             assert not errors,errors
             browser.close()
         print("Browser: independent chats, local memories, preview, mock reply, atlas and learned result, 1440/390/320 passed")
