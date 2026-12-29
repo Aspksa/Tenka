@@ -102,6 +102,18 @@ class Tests(unittest.TestCase):
         self.a.delete_lesson("maid",row["id"])
         self.assertEqual(self.a.atlas()["agents"][1]["counts"]["lessons"],0)
         self.assertEqual(len(self.p.calls),1)
+    def test_map_settings_are_local_validated_and_persistent(self):
+        from map_settings import DEFAULTS
+        self.assertEqual(self.a.map_settings(),DEFAULTS)
+        changed={**DEFAULTS,"palette":"ocean","spacing":115,"motion":0,"labels":False}
+        self.a.save_map_settings(changed)
+        self.assertEqual(App(self.path,self.p).map_settings(),changed)
+        before=self.a.atlas()
+        for bad in [{**changed,"spacing":999},{**changed,"palette":"bad"},{**changed,"labels":"false"},{**changed,"node_size":True},{"palette":"ruby"}]:
+            with self.assertRaises(ValueError):self.a.save_map_settings(bad)
+        self.assertEqual(self.a.map_settings(),changed)
+        self.assertEqual(self.a.atlas(),before)
+        self.assertFalse(self.p.calls)
     def test_http(self):
         s=ThreadingHTTPServer(("127.0.0.1",0),handler(self.a));t=threading.Thread(target=s.serve_forever,daemon=True);t.start()
         url=f"http://127.0.0.1:{s.server_port}"

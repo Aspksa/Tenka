@@ -1,12 +1,56 @@
 'use strict';
 // The graph is a projection of real local records; decorative stars are not nodes.
 const NS='http://www.w3.org/2000/svg',map=$('map');
-const compact=matchMedia('(max-width: 650px)');
-const base=()=>compact.matches?{x:0,y:0,w:640,h:960}:{x:0,y:0,w:1200,h:780};
-const colors={court:'#fff4d6',empress:'#f3c778',maid:'#ef8d96',memory:'#67d5b5',lessons:'#b59aff',work:'#70bce8',canon:'#d3aa72'};
+const base=()=>({x:0,y:0,w:1200,h:780});
+const PALETTES={
+ imperial:{name:'Имперская',bg:'#080b10',empress:'#f3c778',maid:'#ef8d96',memory:'#67d5b5',lessons:'#b59aff',work:'#70bce8',canon:'#d3aa72'},
+ ocean:{name:'Океан',bg:'#07131c',empress:'#5ce0d4',maid:'#83b5fa',memory:'#55cfc2',lessons:'#a599f3',work:'#6dbdfc',canon:'#d3b480'},
+ jade:{name:'Нефрит',bg:'#081410',empress:'#d4e6a3',maid:'#f0a8a4',memory:'#67e6ab',lessons:'#b7abfb',work:'#8bd7ff',canon:'#dec47b'},
+ ruby:{name:'Рубин',bg:'#160a12',empress:'#f6b6a7',maid:'#fc819f',memory:'#8ad8bf',lessons:'#d0a6f1',work:'#9cbbf3',canon:'#f1ca8b'},
+ silver:{name:'Серебро',bg:'#0a0c12',empress:'#e4e6ed',maid:'#c9a9d8',memory:'#a5e0d0',lessons:'#b7b2f6',work:'#a7cbe9',canon:'#e5d0ae'}
+};
+const defaults={palette:'imperial',layout:'sectors',spacing:100,node_size:100,glow:55,links:55,motion:100,labels:true,stars:true,rings:true,highlight:true};
+let prefs={...defaults},savedPrefs={...defaults},settingsLoaded=false;
+let colors={...PALETTES.imperial};
+const ringdialog=$('ringdialog');
+function applyPrefs(){
+ colors={...PALETTES[prefs.palette]};
+ document.body.dataset.mapPalette=prefs.palette;
+ map.dataset.flowSpeed=String(prefs.motion);
+ // CSS variables are fixed by a finite palette and bounded values; no user HTML.
+ if(atlas){drawGraph();markLinks(inspectorOpen?selected:null)}
+}
+function settingsControls(){
+ $('palettes').replaceChildren();for(const [id,p] of Object.entries(PALETTES)){
+  const b=el('button','palette'+(id===prefs.palette?' active':''));b.type='button';b.dataset.palette=id;b.setAttribute('aria-pressed',String(id===prefs.palette));
+  const spl=el('span','palette-swatches');for(const k of ['empress','maid','memory','lessons','work'])spl.append(el('i','sample '+id+'-'+k));b.append(spl,el('span','',p.name));
+  b.onclick=()=>{prefs.palette=id;settingsControls();applyPrefs()};$('palettes').append(b)
+ }
+ document.querySelectorAll('[data-layout]').forEach(b=>{b.classList.toggle('active',b.dataset.layout===prefs.layout);b.setAttribute('aria-pressed',String(b.dataset.layout===prefs.layout));b.onclick=()=>{prefs.layout=b.dataset.layout;settingsControls();applyPrefs()}});
+ $('ringsliders').replaceChildren();for(const [key,label,min,max] of [['spacing','Расстояние колец',80,115],['node_size','Размер узлов',65,140],['glow','Свечение',0,100],['links','Яркость связей',0,100],['motion','Скорость движения',0,200]]){
+  const row=el('label','ringrange'),caption=el('span','',label),value=el('output','',prefs[key]+'%'),input=el('input');input.type='range';input.min=min;input.max=max;input.value=prefs[key];input.id='ring-'+key;input.setAttribute('aria-label',label);
+  input.oninput=()=>{prefs[key]=Number(input.value);value.textContent=prefs[key]+'%';applyPrefs()};
+  row.append(caption,value,input);$('ringsliders').append(row)
+ }
+ $('ringtoggles').replaceChildren();for(const [k,label] of [['labels','Подписи'],['stars','Звёздный фон'],['rings','Кольца и деления'],['highlight','Подсветка связей']]){
+  const row=el('label','ringswitch'),input=el('input');input.type='checkbox';input.id='ring-'+k;input.checked=prefs[k];input.onchange=()=>{prefs[k]=input.checked;applyPrefs()};row.append(input,el('span','',label));$('ringtoggles').append(row)
+ }
+}
+async function openRingSettings(){
+ if(ringdialog.open)return;
+ if(!settingsLoaded){try{savedPrefs=await api('map-settings');settingsLoaded=true}catch(e){$('ringstatus').textContent=e.message}}
+ prefs={...savedPrefs};settingsControls();applyPrefs();$('ringstatus').textContent='Локально · предварительный просмотр';ringdialog.showModal();
+}
+function cancelRingSettings(){prefs={...savedPrefs};applyPrefs();ringdialog.close()}
+$('ringclose').onclick=cancelRingSettings;ringdialog.addEventListener('cancel',e=>{e.preventDefault();cancelRingSettings()});
+$('ringreset').onclick=()=>{prefs={...defaults};settingsControls();applyPrefs()};
+$('ringsave').onclick=async()=>{const b=$('ringsave');b.disabled=true;try{savedPrefs=await api('save-map-settings',{settings:prefs});settingsLoaded=true;prefs={...savedPrefs};applyPrefs();ringdialog.close()}catch(e){$('ringstatus').textContent=e.message}finally{b.disabled=false}};
+$('openringsettings').onclick=()=>{$('settingsdialog').close();showView('atlas');openRingSettings()};
+map.addEventListener('contextmenu',e=>{if(!e.target.closest('[data-node]')){e.preventDefault();openRingSettings()}});
+document.addEventListener('keydown',e=>{if(view==='atlas'&&!document.querySelector('dialog[open]')&&((e.shiftKey&&e.key==='F10')||e.key==='ContextMenu'||e.key.toLowerCase()==='g')){e.preventDefault();openRingSettings()}});
 let atlas=null,selected='empress',view='atlas',box=base(),nodes=new Map(),edges=[],refreshSeq=0,drag=null,dragged=false,signature='',previousNodeIds=new Set(),inspectorOpen=false;
 const svg=(tag,attrs={},parent)=>{const a=document.createElementNS(NS,tag);for(const [k,v] of Object.entries(attrs))a.setAttribute(k,String(v));if(parent)parent.append(a);return a};
-const addNode=(id,x,y,r,color,label,kind,agentId=null,record=null)=>{const n={id,x,y,r,color,label,kind,agentId,record};nodes.set(id,n);return n};
+const addNode=(id,x,y,r,color,label,kind,agentId=null,record=null)=>{const n={id,x,y,r:r*prefs.node_size/100,color,label,kind,agentId,record};nodes.set(id,n);return n};
 const link=(a,b,color,active=false)=>edges.push({a,b,color,active});
 const short=(s,n=28)=>s.length>n?s.slice(0,n-1)+'…':s;
 const pad=n=>String(n).padStart(2,'0');
@@ -33,7 +77,8 @@ map.addEventListener('dblclick',e=>{if(!e.target.closest('[data-node]')){box=bas
 map.addEventListener('keydown',e=>{if(e.key==='+'||e.key==='='||e.key==='-'){e.preventDefault();zoom(e.key==='-'?1.25:.8)}if(e.key==='0'){box=base();applyBox()}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!document.querySelector('dialog[open]')){if(inspectorOpen)setInspector(false);else if(view==='chat')showView('atlas')}});
 
-function setInspector(open){inspectorOpen=open;$('inspector').hidden=!open;$('atlasview').classList.toggle('has-inspector',open)}
+function markLinks(id){for(const p of map.querySelectorAll('.graph-link')){const active=prefs.highlight&&id&&(p.dataset.from===id||p.dataset.to===id);p.classList.toggle('linked-focus',!!active)}}
+function setInspector(open){inspectorOpen=open;markLinks(open?selected:null);$('inspector').hidden=!open;$('atlasview').classList.toggle('has-inspector',open)}
 $('closeinspector').onclick=()=>setInspector(false);
 function showView(which,id){
  view=which;document.body.classList.toggle('map-mode',which==='atlas');setInspector(false);$('atlasview').hidden=which!=='atlas';$('chatview').hidden=which!=='chat';$('atlasnav').classList.toggle('active',which==='atlas');$('chatnav').classList.toggle('active',which==='chat');
@@ -43,27 +88,28 @@ function showView(which,id){
 $('atlasnav').onclick=()=>showView('atlas');$('chatnav').onclick=()=>showView('chat');
 function buildNodes(){
  nodes=new Map();edges=[];
- const mobile=compact.matches,b=base(),cx=b.w/2,cy=b.h/2;
+ const b=base(),cx=b.w/2,cy=b.h/2;
  const polar=(radius,deg)=>[cx+Math.cos(deg*Math.PI/180)*radius,cy+Math.sin(deg*Math.PI/180)*radius];
  const queen=atlas.agents.find(a=>a.id==='empress'),maid=atlas.agents.find(a=>a.id==='maid');
- const root=addNode(queen.id,cx,cy,mobile?52:63,colors.empress,'Тэнка','agent',queen.id);
- const [mx,my]=polar(mobile?230:260,mobile?90:0);
- addNode(maid.id,mx,my,mobile?27:30,colors.maid,maid.name,'agent',maid.id);
+ const root=addNode(queen.id,cx,cy,63,colors.empress,'Тэнка','agent',queen.id);
+ const [mx,my]=polar(260*prefs.spacing/100,0);
+ addNode(maid.id,mx,my,30,colors.maid,maid.name,'agent',maid.id);
  link(root.id,maid.id,colors.maid,false); // structural hierarchy, never implies delegation.
  for(const a of atlas.agents){
   const empress=a.id==='empress',owner=nodes.get(a.id);
   const defs=[['canon','Канон',[],1],['memory','Память',a.memory,a.counts.memory],['lessons','Развитие',a.lessons,a.counts.lessons],['work','Работа',a.requests,a.counts.requests]];
-  const angles=empress?(mobile?[-150,-90,-30,180]:[-135,-45,45,135]):(mobile?[126,70,20,165]:[-62,-23,23,62]);
+  const angles=empress?[-135,-45,45,135]:[-62,-23,23,62];
   for(let i=0;i<defs.length;i++){
    const [kind,label,records,count]=defs[i],id=a.id+':'+kind,theta=angles[i];
-   const dist=empress?(mobile?168:185):(mobile?112:142);
+   const dist=(empress?185:142)*prefs.spacing/100;
    const bx=owner.x+Math.cos(theta*Math.PI/180)*dist,by=owner.y+Math.sin(theta*Math.PI/180)*dist;
-   addNode(id,bx,by,mobile?14:15,colors[kind],label+' · '+count,kind,a.id);
+   addNode(id,bx,by,15,colors[kind],label+' · '+count,kind,a.id);
    link(owner.id,id,colors[kind],kind==='work'&&a.counts.pending>0);
    records.forEach((r,j)=>{
     // A compact fan outside the branch. Each dot is an actual record.
-    const angle=(Math.PI+(j%4+.5)*Math.PI/4),radius=(mobile?31:40)+Math.floor(j/4)*(mobile?14:20);
-    const px=Math.max(15,Math.min(b.w-15,bx+Math.cos(angle)*radius)),py=Math.max(15,Math.min(b.h-15,by+Math.sin(angle)*radius));
+    const sector=prefs.layout==='sectors',angle=sector?(theta+(j%4-1.5)*5.8)*Math.PI/180:(Math.PI+(j%4+.5)*Math.PI/4),radius=(sector?dist+34:40)+Math.floor(j/4)*20;
+    const ox=sector?owner.x:bx,oy=sector?owner.y:by;
+    const px=Math.max(15,Math.min(b.w-15,ox+Math.cos(angle)*radius)),py=Math.max(15,Math.min(b.h-15,oy+Math.sin(angle)*radius));
     const recKind=kind==='memory'?'memory-record':kind==='lessons'?'lesson-record':'request-record';
     const color=kind==='work'&&r.status==='unknown'?'#dca367':colors[kind],recId=id+':'+r.id;
     addNode(recId,px,py,kind==='work'&&r.status==='pending'?8:4.7,color,short(r.text||r.question||'',24),recKind,a.id,r);
@@ -76,30 +122,30 @@ function drawGraph(){
  buildNodes();const oldIds=previousNodeIds;previousNodeIds=new Set(nodes.keys());map.replaceChildren();
  const defs=svg('defs',{},map);
  const filter=svg('filter',{id:'halo',x:'-150%',y:'-150%',width:'400%',height:'400%'},defs);
- svg('feGaussianBlur',{stdDeviation:4},filter);
- const centralGlow=svg('radialGradient',{id:'central-glow'},defs);svg('stop',{offset:'0%', 'stop-color':colors.empress,'stop-opacity':'.12'},centralGlow);svg('stop',{offset:'60%', 'stop-color':colors.empress,'stop-opacity':'.19'},centralGlow);svg('stop',{offset:'100%', 'stop-color':colors.empress,'stop-opacity':'0'},centralGlow);
+ svg('feGaussianBlur',{stdDeviation:Math.max(.1,prefs.glow/14)},filter);
+ const centralGlow=svg('radialGradient',{id:'central-glow'},defs);svg('stop',{offset:'0%', 'stop-color':colors.empress,'stop-opacity':String(prefs.glow/460)},centralGlow);svg('stop',{offset:'60%', 'stop-color':colors.empress,'stop-opacity':String(prefs.glow/290)},centralGlow);svg('stop',{offset:'100%', 'stop-color':colors.empress,'stop-opacity':'0'},centralGlow);
  const bg=svg('g',{'aria-hidden':'true',class:'starfield'},map);
  let seed=488;const random=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296};
- for(let i=0;i<190;i++){const b=base(),x=random()*b.w,y=random()*b.h,r=.3+random()*.8;svg('circle',{cx:x,cy:y,r,fill:'#c8b9a2',opacity:.1+random()*.25},bg)}
- const guides=svg('g',{'aria-hidden':'true',class:'orbital-guides'},map),b=base(),cx=b.w/2,cy=b.h/2;
+ for(let i=0;prefs.stars&&i<190;i++){const b=base(),x=random()*b.w,y=random()*b.h,r=.3+random()*.8;svg('circle',{cx:x,cy:y,r,fill:'#c8b9a2',opacity:.1+random()*.25},bg)}
+ const guides=svg('g',{'aria-hidden':'true',class:'orbital-guides',visibility:prefs.rings?'visible':'hidden'},map),b=base(),cx=b.w/2,cy=b.h/2;
  // Decorative rings indicate navigation geometry, not counts or additional data.
- for(const [r,opacity,dash] of [[compact.matches?78:94,.29,''],[compact.matches?168:185,.22,''],[compact.matches?230:260,.14,'3 9'],[compact.matches?275:325,.11,''],[compact.matches?302:369,.09,'']]){
-   svg('circle',{cx,cy,r,fill:'none',stroke:'#c2a570','stroke-width':.8,opacity,'stroke-dasharray':dash},guides)
+ for(const [r,opacity,dash] of [[94,.29,''],[185,.22,''],[260,.14,'3 9'],[325,.11,''],[369,.09,'']]){
+   svg('circle',{cx,cy,r:r*prefs.spacing/100,fill:'none',stroke:'#c2a570','stroke-width':.8,opacity,'stroke-dasharray':dash},guides)
  }
  for(let i=0;i<60;i++){
-   const theta=i*Math.PI/30,r=compact.matches?275:325,len=i%5===0?9:4;
+   const theta=i*Math.PI/30,r=(325)*prefs.spacing/100,len=i%5===0?9:4;
    svg('line',{x1:cx+Math.cos(theta)*r,y1:cy+Math.sin(theta)*r,x2:cx+Math.cos(theta)*(r+len),y2:cy+Math.sin(theta)*(r+len),stroke:'#bd9c6c',opacity:i%5===0?.34:.12,'stroke-width':.7},guides);
  }
  for(const n of nodes.values()){
    if(!['canon','memory','lessons','work'].includes(n.kind))continue;
-   const owner=nodes.get(n.agentId),r=Math.hypot(n.x-owner.x,n.y-owner.y),theta=Math.atan2(n.y-owner.y,n.x-owner.x),a=theta-.135,d=theta+.135;
+   const owner=nodes.get(n.agentId),r=Math.hypot(n.x-owner.x,n.y-owner.y),theta=Math.atan2(n.y-owner.y,n.x-owner.x),a=theta-(prefs.layout==='sectors'?.25:.135),d=theta+(prefs.layout==='sectors'?.25:.135);
    const path='M '+(owner.x+r*Math.cos(a))+' '+(owner.y+r*Math.sin(a))+' A '+r+' '+r+' 0 0 1 '+(owner.x+r*Math.cos(d))+' '+(owner.y+r*Math.sin(d));
    svg('path',{d:path,stroke:n.color,'stroke-width':2.5,fill:'none',opacity:.36,'stroke-linecap':'round'},guides)
  }
  const links=svg('g',{'aria-hidden':'true'},map);
  for(const e of edges){const a=nodes.get(e.a),b=nodes.get(e.b);const mx=(a.x+b.x)/2,my=(a.y+b.y)/2;const d='M '+a.x+' '+a.y+' Q '+(mx+(b.y-a.y)*.07)+' '+(my-(b.x-a.x)*.07)+' '+b.x+' '+b.y;
-  svg('path',{d,stroke:e.color,class:'graph-link',fill:'none'},links);
-  if(e.active)svg('path',{d,stroke:e.color,class:'graph-flow',fill:'none'},links)
+  svg('path',{d,stroke:e.color,class:'graph-link',fill:'none',opacity:prefs.links/100,'data-from':e.a,'data-to':e.b},links);
+  if(e.active&&prefs.motion>0)svg('path',{d,stroke:e.color,class:'graph-flow',fill:'none','data-from':e.a,'data-to':e.b},links).style.animationDuration=(140/prefs.motion)+'s'
  }
  for(const n of nodes.values()){
   const main=n.id==='empress',big=n.kind==='agent',branch=['canon','memory','lessons','work'].includes(n.kind);
@@ -107,7 +153,7 @@ function drawGraph(){
   svg('title',{},g).textContent=big?n.label+' · открыть личный чат':n.label;
   svg('circle',{cx:n.x,cy:n.y,r:Math.max(n.r*1.6,20),fill:'transparent'},g);
   if(big||branch){svg('circle',{cx:n.x,cy:n.y,r:n.r+10,stroke:n.color,'stroke-width':'.7',opacity:'.45',fill:'none'},g);svg('circle',{cx:n.x,cy:n.y,r:n.r+20,stroke:n.color,'stroke-width':'.5',opacity:'.16',fill:'none','stroke-dasharray':'3 7'},g)}
-  if(main)svg('circle',{cx:n.x,cy:n.y,r:n.r*2.15,fill:'url(#central-glow)'},g);else svg('circle',{cx:n.x,cy:n.y,r:n.r*1.6,fill:n.color,opacity:big?.35:.32,filter:'url(#halo)'},g);
+  if(main)svg('circle',{cx:n.x,cy:n.y,r:n.r*2.15,fill:'url(#central-glow)'},g);else svg('circle',{cx:n.x,cy:n.y,r:n.r*1.6,fill:n.color,opacity:(big?.35:.32)*prefs.glow/55,filter:'url(#halo)'},g);
   if(big){for(let i=0;i<8;i++){const t=i*Math.PI/4;svg('line',{x1:n.x+Math.cos(t)*(n.r+4),y1:n.y+Math.sin(t)*(n.r+4),x2:n.x+Math.cos(t)*(n.r+25),y2:n.y+Math.sin(t)*(n.r+25),stroke:n.color,opacity:i%2?.2:.48,'stroke-width':i%2?.6:1},g)}}
   svg('circle',{cx:n.x,cy:n.y,r:n.r,fill:'#18131b',stroke:n.color,'stroke-width':big?1.7:1.1,class:'node-outline'},g);
   svg('circle',{cx:n.x,cy:n.y,r:big?n.r*.63:n.r*.62,fill:main?'#18130e':n.color,opacity:'.9'},g);
@@ -118,9 +164,9 @@ function drawGraph(){
    svg('path',{d:'M 0 -12 L 7 -3 L 0 7 L -7 -3 Z',transform:'scale('+k+')',fill:n.color},c);
    for(const [x,y] of [[-34,-13],[0,-29],[34,-13]])svg('circle',{cx:x*k,cy:y*k,r:2.5,fill:n.color},c);
   }else if(big){const sig=svg('text',{x:n.x,y:n.y+5,'text-anchor':'middle',class:'core-symbol',fill:'#22171a'},g);sig.textContent='狐'}
-  if(big||branch){const t=svg('text',{x:n.x,y:n.y+n.r+24,'text-anchor':'middle',fill:n.color,class:main?'queen-label':big?'core-label':'branch-label'},g);t.textContent=n.label}
-  const choose=()=>{if(big){showView('chat',n.agentId);return}selected=n.id;setInspector(true);map.querySelectorAll('[data-node]').forEach(x=>x.classList.toggle('selected',x.dataset.node===selected));document.querySelectorAll('[data-branch]').forEach(x=>x.classList.toggle('active',x.dataset.branch===selected));inspect();};
-  g.addEventListener('click',choose);if(big)g.addEventListener('contextmenu',e=>{e.preventDefault();selected=n.id;setInspector(true);inspect()});g.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();choose()}});
+  if((big||branch)&&prefs.labels){const t=svg('text',{x:n.x,y:n.y+n.r+24,'text-anchor':'middle',fill:n.color,class:main?'queen-label':big?'core-label':'branch-label'},g);t.textContent=n.label}
+  const choose=()=>{if(big){showView('chat',n.agentId);return}selected=n.id;setInspector(true);map.querySelectorAll('[data-node]').forEach(x=>x.classList.toggle('selected',x.dataset.node===selected));document.querySelectorAll('[data-branch]').forEach(x=>x.classList.toggle('active',x.dataset.branch===selected));inspect();markLinks(n.id);};
+  g.addEventListener('pointerenter',()=>markLinks(n.id));g.addEventListener('pointerleave',()=>markLinks(inspectorOpen?selected:null));g.addEventListener('click',choose);if(big)g.addEventListener('contextmenu',e=>{e.preventDefault();selected=n.id;setInspector(true);inspect()});g.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();choose()}});
  }
  const counts=atlas.agents.reduce((acc,a)=>({memory:acc.memory+a.counts.memory,lessons:acc.lessons+a.counts.lessons,requests:acc.requests+a.counts.requests,pending:acc.pending+a.counts.pending}),{memory:0,lessons:0,requests:0,pending:0});
  $('graphstats').textContent=nodes.size+' узлов · '+edges.length+' связей · '+counts.pending+' в работе';
@@ -174,6 +220,5 @@ function statusText(s){return {complete:'Завершено',pending:'В раб�
 function renderAtlas(){const sig=JSON.stringify(atlas);if(sig===signature)return;signature=sig;drawGraph();if(!nodes.has(selected))selected='empress';inspect()}
 async function refreshAtlas(){const seq=++refreshSeq;try{const data=await api('atlas');if(seq!==refreshSeq)return;atlas=data;renderAtlas()}catch(e){$('graphstats').textContent=e.message}}
 window.addEventListener('atlas-update',refreshAtlas);
-compact.addEventListener('change',()=>{box=base();applyBox();if(atlas){drawGraph();inspect()}});
 setInterval(()=>{if(view==='atlas'&&!document.hidden)refreshAtlas()},1800);
-applyBox();refreshAtlas();
+applyBox();api('map-settings').then(v=>{savedPrefs=v;prefs={...v};settingsLoaded=true;applyPrefs()}).catch(()=>{});refreshAtlas();

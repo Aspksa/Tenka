@@ -47,23 +47,49 @@ with tempfile.TemporaryDirectory() as d:
             old_box=page.locator('#map').get_attribute('viewBox')
             page.locator("#map").focus();page.keyboard.press("+");assert page.locator('#map').get_attribute('viewBox')!=old_box
             page.keyboard.press("0");assert page.locator('#map').get_attribute('viewBox')==old_box
-            page.screenshot(path=str(Path(os.getenv("TENKA_SCREENSHOT_DIR",d))/"Tenka-0.4-detail.png"),full_page=True)
+            page.screenshot(path=str(Path(os.getenv("TENKA_SCREENSHOT_DIR",d))/"Tenka-0.5-detail.png"),full_page=True)
             page.locator("#closeinspector").click()
             expect(page.locator("#inspector")).to_be_hidden()
-            page.screenshot(path=str(Path(os.getenv("TENKA_SCREENSHOT_DIR",d))/"Tenka-0.4-desktop.png"),full_page=True)
+            page.screenshot(path=str(Path(os.getenv("TENKA_SCREENSHOT_DIR",d))/"Tenka-0.5-desktop.png"),full_page=True)
             page.locator('[data-node="maid:lessons"]').click(force=True)
             expect(page.locator('#inspectbody')).to_contain_text('Проверенный урок Мирай')
             page.locator("#closeinspector").click()
             page.locator('[data-node=maid]').click(force=True)
             expect(page.locator('#name')).to_have_text('Мирай')
-            page.screenshot(path=str(Path(os.getenv("TENKA_SCREENSHOT_DIR",d))/"Tenka-0.4-chat.png"),full_page=True)
+            page.screenshot(path=str(Path(os.getenv("TENKA_SCREENSHOT_DIR",d))/"Tenka-0.5-chat.png"),full_page=True)
             page.locator("#atlasnav").click()
             expect(page.locator("header")).to_be_hidden();expect(page.locator(".atlasrail")).to_be_hidden();expect(page.locator("footer")).to_be_hidden();expect(page.locator("#inspector")).to_be_hidden()
-            for width in (390,320):
-                page.set_viewport_size({"width":width,"height":844});page.wait_for_timeout(100)
-                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"),width
-            page.screenshot(path=str(Path(os.getenv("TENKA_SCREENSHOT_DIR",d))/"Tenka-0.4-mobile.png"),full_page=True)
+            # Right-click empty space opens hidden, real preference controls.
+            page.locator("#map").click(button="right",position={"x":30,"y":30})
+            expect(page.locator("#ringdialog")).to_be_visible()
+            page.locator('[data-palette="ocean"]').click()
+            expect(page.locator('body')).to_have_attribute("data-map-palette","ocean")
+            page.locator('#ring-labels').uncheck()
+            expect(page.locator('.queen-label')).to_have_count(0)
+            page.locator('#ringclose').click()
+            expect(page.locator("#ringdialog")).to_be_hidden()
+            expect(page.locator('body')).to_have_attribute("data-map-palette","imperial")
+            page.locator("#map").click(button="right",position={"x":30,"y":30})
+            page.locator('[data-palette="ocean"]').click()
+            page.locator('#ring-spacing').fill("110")
+            page.locator('#ring-motion').fill("0")
+            page.locator('#ringsave').click()
+            expect(page.locator("#ringdialog")).to_be_hidden()
+            assert app.map_settings()["palette"]=="ocean"
+            assert app.map_settings()["spacing"]==110
+            assert app.map_settings()["motion"]==0
+            page.reload();expect(page.locator('body')).to_have_attribute("data-map-palette","ocean")
+            expect(page.locator("header")).to_be_hidden()
+            page.locator("#map").click(button="right",position={"x":30,"y":30})
+            expect(page.locator('#ring-spacing')).to_have_value("110")
+            page.screenshot(path=str(Path(os.getenv("TENKA_SCREENSHOT_DIR",d))/"Tenka-0.5-settings.png"),full_page=True)
+            page.locator('#ringreset').click();page.locator('#ringsave').click()
+            expect(page.locator("#ringdialog")).to_be_hidden();assert app.map_settings()["palette"]=="imperial"
+            page.set_viewport_size({"width":1920,"height":1080})
+            page.screenshot(path=str(Path(os.getenv("TENKA_SCREENSHOT_DIR",d))/"Tenka-0.5-desktop.png"),full_page=True)
+            page.set_viewport_size({"width":1024,"height":768})
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             assert not errors,errors
             browser.close()
-        print("Browser: independent chats, local memories, preview, mock reply, atlas and learned result, 1440/390/320 passed")
+        print("Browser: independent chats, local memories, preview, mock reply, atlas and learned result, settings persisted, desktop 1440/1920/1024 passed")
     finally:p.gate.set();srv.shutdown();srv.server_close()

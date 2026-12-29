@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from core import KERNELS, kernel
+from map_settings import DEFAULTS, checked
 
 ROOT = Path(__file__).resolve().parent
 BASE = "https://foundation-models.api.cloud.ru/v1"
@@ -47,6 +48,7 @@ class App:
               CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, agent TEXT NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL, model TEXT NOT NULL, created INTEGER NOT NULL);
               CREATE TABLE IF NOT EXISTS memory(id INTEGER PRIMARY KEY, agent TEXT NOT NULL, text TEXT NOT NULL, updated INTEGER NOT NULL);
               CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY, agent TEXT NOT NULL, model TEXT NOT NULL, question TEXT NOT NULL, status TEXT NOT NULL, answer TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '');
+              CREATE TABLE IF NOT EXISTS map_preferences(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL);
               CREATE TABLE IF NOT EXISTS lessons(id INTEGER PRIMARY KEY, agent TEXT NOT NULL, request_id TEXT NOT NULL, outcome TEXT NOT NULL, text TEXT NOT NULL, created INTEGER NOT NULL, UNIQUE(agent,request_id));
               UPDATE requests SET status='unknown',error='Сервер остановился во время запроса. Повтор не выполнен.' WHERE status='pending';
             """)
@@ -98,6 +100,17 @@ class App:
         with self.db() as c:
             if c.execute("DELETE FROM memory WHERE agent=? AND id=?",(agent,id)).rowcount!=1: raise ValueError("Запись не найдена")
         return self.memories(agent)
+    def map_settings(self):
+        with self.db() as c:
+            r=c.execute("SELECT value FROM map_preferences WHERE id=1").fetchone()
+        if not r:return dict(DEFAULTS)
+        try:return checked(json.loads(r["value"]))
+        except (ValueError,TypeError):return dict(DEFAULTS)
+    def save_map_settings(self,settings):
+        value=checked(settings)
+        with self.db() as c:
+            c.execute("INSERT INTO map_preferences(id,value) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value",(json.dumps(value),))
+        return value
     def atlas(self):
         # A read-only local projection. Counts are database evidence, not fake XP.
         result=[]
@@ -219,7 +232,7 @@ def handler(app):
                 if not 0<n<=100000:raise ValueError("Неверный размер")
                 b=json.loads(self.rfile.read(n))
                 if not isinstance(b,dict):raise ValueError("Неверный запрос")
-                routes={"/api/state":app.state,"/api/atlas":app.atlas,"/api/save-lesson":app.save_lesson,"/api/delete-lesson":app.delete_lesson,"/api/connect":app.connect,"/api/disconnect":app.disconnect,"/api/select":app.select,"/api/history":app.history,"/api/memory":app.memories,"/api/save-memory":app.save_memory,"/api/delete-memory":app.delete_memory,"/api/preview":app.preview,"/api/send":app.send,"/api/request":app.request}
+                routes={"/api/state":app.state,"/api/atlas":app.atlas,"/api/map-settings":app.map_settings,"/api/save-map-settings":app.save_map_settings,"/api/save-lesson":app.save_lesson,"/api/delete-lesson":app.delete_lesson,"/api/connect":app.connect,"/api/disconnect":app.disconnect,"/api/select":app.select,"/api/history":app.history,"/api/memory":app.memories,"/api/save-memory":app.save_memory,"/api/delete-memory":app.delete_memory,"/api/preview":app.preview,"/api/send":app.send,"/api/request":app.request}
                 if self.path not in routes:self.respond(404,{"error":"Не найдено"});return
                 self.respond(200,routes[self.path](**b))
             except (ValueError,TypeError,KeyError) as e:
