@@ -16,6 +16,7 @@ with tempfile.TemporaryDirectory() as d:
             page=browser.new_page(viewport={"width":1440,"height":920});errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
             page.goto(f"http://127.0.0.1:{srv.server_port}/")
             page.wait_for_selector('[data-node=empress]');expect(page.locator('body > header')).to_be_hidden();page.locator('[data-node=empress]').click(force=True);page.wait_for_selector('[data-agent=empress]')
+            page.locator("#memory-toggle").click()
             page.locator("#memtext").fill("Личная запись императрицы")
             page.locator("#memsave").click();page.wait_for_selector(".memorycard")
             page.locator("[data-agent=maid]").click();expect(page.locator('#memlist')).to_contain_text('Память пока пуста')

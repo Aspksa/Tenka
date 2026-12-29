@@ -1,0 +1,16 @@
+/* Only persisted routes gain emphasis. No changes to atlas node geometry. */
+.graph-link.court-route { stroke-width: 1.65; stroke-linecap: round; }
+.atlas-growth { display: grid; gap: .55rem; }
+.atlas-growth p { margin: 0; }
+.atlas-growth-summary, .atlas-outcome-summary { font-size: .79rem; line-height: 1.55; }
+.atlas-growth-chart { display: grid; gap: .4rem; margin-block: .2rem .25rem; }
+.atlas-chart-legend { font-size: .72rem; color: #b6aaa0; }
+.atlas-growth-row { display: grid; grid-template-columns: 5.2rem minmax(0,1fr) minmax(0,1fr) 2.5rem; gap:.3rem; align-items:center; font-size:.69rem; font-variant-numeric:tabular-nums; }
+.atlas-growth-row progress { width:100%; min-width:0; height:.38rem; border:0; appearance:none; border-radius:1rem; background:#ffffff13; }
+.atlas-growth-row progress::-webkit-progress-bar { background:#ffffff13;border-radius:1rem; }
+.atlas-growth-row progress::-webkit-progress-value { background:#d0aa69;border-radius:1rem; }
+.atlas-growth-row progress.atlas-growth-evaluated::-webkit-progress-value { background:#80bdad; }
+.atlas-growth-details { border-top:1px solid #ffffff13; padding-top:.45rem; }
+.atlas-growth-details summary { color:#e2c99e; cursor:pointer; font-size:.8rem; }
+.atlas-growth-details p { margin-block:.45rem; overflow-wrap:anywhere; font-size:.75rem; }
+@media(prefers-reduced-motion:reduce) { .court-route,.graph-flow {animation:none!important; transition:none!important;} .graph-flow[data-task-id] {visibility:hidden;} }

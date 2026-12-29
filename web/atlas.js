@@ -84,7 +84,11 @@ document.addEventListener('keydown',e=>{if(view==='atlas'&&!document.querySelect
 let atlas=null,selected='empress',view='atlas',box=base(),nodes=new Map(),edges=[],refreshSeq=0,drag=null,dragged=false,signature='',previousNodeIds=new Set(),inspectorOpen=false;
 const svg=(tag,attrs={},parent)=>{const a=document.createElementNS(NS,tag);for(const [k,v] of Object.entries(attrs))a.setAttribute(k,String(v));if(parent)parent.append(a);return a};
 const addNode=(id,x,y,r,color,label,kind,agentId=null,record=null)=>{const n={id,x,y,r:r*prefs.node_size/100,color,label,kind,agentId,record};nodes.set(id,n);return n};
-const link=(a,b,color,active=false,kind='structure')=>edges.push({a,b,color,active,kind});
+const link=(a,b,color,active=false,kind='structure',task=null)=>edges.push({a,b,color,active,kind,task});
+const routeColors=['#f2cd84','#86d1d1','#c4a4e7','#f2a4a1','#aacb91','#97b4ee'];
+const routeId=t=>String(t.id||'');
+const routeLabel=t=>'Поручение № '+routeId(t).slice(0,8);
+const atlasDate=value=>{if(!value)return 'Без даты';const d=new Date(typeof value==='number'&&value<1e12?value*1000:value);return Number.isNaN(d.getTime())?'Без даты':d.toLocaleString('ru-RU',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})};
 const short=(s,n=28)=>s.length>n?s.slice(0,n-1)+'…':s;
 const pad=n=>String(n).padStart(2,'0');
 function applyBox(){map.setAttribute('viewBox',Object.values(box).join(' '))}
@@ -178,17 +182,18 @@ function buildNodes(){
  for(const t of activeCourt()){
   for(const step of (Array.isArray(t.steps)?t.steps:[])){
    if(step.status!=='pending'||!nodes.has(step.agent))continue;
-   if(t.kind==='literary'){if(step.agent!=='writer')routeEdges.push({from:'writer',to:step.agent,kind:'literary',color:colors[step.agent]||colors.work});continue}
+   if(t.kind==='literary'){if(step.agent!=='writer')routeEdges.push({from:'writer',to:step.agent,kind:'literary',color:colors[step.agent]||colors.work,task:t,request:step.request_id});continue}
    if(step.agent==='empress'){
-    for(const report of t.steps.filter(r=>r.agent!=='empress'&&r.status==='complete'&&nodes.has(r.agent)))routeEdges.push({from:report.agent,to:'empress'})
-   }else routeEdges.push({from:'empress',to:step.agent})
+    for(const report of t.steps.filter(r=>r.agent!=='empress'&&r.status==='complete'&&nodes.has(r.agent)))routeEdges.push({from:report.agent,to:'empress',task:t,request:step.request_id})
+   }else routeEdges.push({from:'empress',to:step.agent,task:t,request:step.request_id})
   }
  }
  for(const a of roster.filter(a=>a.id!=='empress')){
   const active=routeEdges.some(r=>(r.to===a.id||r.from===a.id)&&(r.to==='empress'||r.from==='empress'));
   if(queen&&!active)link(queen.id,a.id,colors[a.id]||colors.maid)
  }
- for(const edge of routeEdges)link(edge.from,edge.to,edge.color||colors[edge.from==='empress'?edge.to:edge.from]||colors.work,true,edge.kind||'court');
+ const taskIds=[...new Set(routeEdges.map(e=>routeId(e.task)))].sort();
+ for(const edge of routeEdges)link(edge.from,edge.to,taskIds.length>1?routeColors[taskIds.indexOf(routeId(edge.task))%routeColors.length]:edge.color||colors[edge.from==='empress'?edge.to:edge.from]||colors.work,true,edge.kind||'court',{id:routeId(edge.task),request:edge.request});
  for(const a of roster){
   const owner=nodes.get(a.id),{theta:heading}=guides.get(a.id);
   const defs=[['canon','Канон',[],1],['memory','Память',memoryRecords(a),a.counts.memory+extrasFor(a).length],['lessons','Развитие',a.lessons||[],a.counts.lessons],['work','Работа',a.requests||[],a.counts.requests]];
@@ -210,7 +215,7 @@ function buildNodes(){
     px=Math.max(9,Math.min(b.w-9,px));py=Math.max(9,Math.min(b.h-9,py));
     const recKind=r.knowledgeKind?'knowledge-record':kind==='memory'?'memory-record':kind==='lessons'?'lesson-record':'request-record';
     const color=kind==='work'&&r.status==='unknown'?'#dca367':colors[kind],recId=id+':'+r.id;
-    addNode(recId,px,py,compact&&!radial?(kind==='work'&&executing(r)?2:1.8):compact?(kind==='work'&&executing(r)?2.4:2.1):kind==='work'&&executing(r)?2.6:2.2,color,short(r.text||r.question||'',24),recKind,a.id,r);
+    addNode(recId,px,py,compact&&!radial?(kind==='work'&&executing(r)?2:1.8):compact?(kind==='work'&&executing(r)?2.4:2.1):kind==='work'&&executing(r)?2.6:2.2,color,({memory:'Запись',lessons:'Урок',work:'Запрос'}[kind]||'Запись')+' № '+String(r.id).slice(0,8),recKind,a.id,r);
     link(id,recId,color,kind==='work'&&executing(r));
     knowledgeIds.set(r.knowledgeKind?r.id:({memory:'memory:',lessons:'lesson:',work:'request:'}[kind])+r.id,recId)
    })
@@ -272,9 +277,18 @@ function drawGraph(){
   }
  }
  const links=svg('g',{'aria-hidden':'true'},map);
- for(const e of edges){const a=nodes.get(e.a),b=nodes.get(e.b);if(!a||!b)continue;const mx=(a.x+b.x)/2,my=(a.y+b.y)/2;const d='M '+a.x+' '+a.y+' Q '+(mx+(b.y-a.y)*.07)+' '+(my-(b.x-a.x)*.07)+' '+b.x+' '+b.y;
-  svg('path',{d,stroke:e.color,class:'graph-link',fill:'none',opacity:(prefs.layout==='sectors'?.17:1)*prefs.links/100,'data-from':e.a,'data-to':e.b,'data-route':e.kind},links);
-  if(e.active&&prefs.motion>0)svg('path',{d,stroke:e.color,class:'graph-flow',fill:'none','data-from':e.a,'data-to':e.b,'data-route':e.kind},links).style.animationDuration=(140/prefs.motion)+'s'
+ const routePairs=new Map();
+ for(const e of edges.filter(e=>e.task)){const k=[e.a,e.b].sort().join('|');if(!routePairs.has(k))routePairs.set(k,[]);routePairs.get(k).push(e)}
+ for(const group of routePairs.values())group.sort((x,y)=>x.task.id.localeCompare(y.task.id)||x.a.localeCompare(y.a)||String(x.task.request).localeCompare(String(y.task.request)));
+ for(const e of edges){const a=nodes.get(e.a),b=nodes.get(e.b);if(!a||!b)continue;const mx=(a.x+b.x)/2,my=(a.y+b.y)/2;
+  const group=e.task?routePairs.get([e.a,e.b].sort().join('|')):null,offset=group?(group.indexOf(e)-(group.length-1)/2)*25:0;
+  const magnitude=Math.hypot(b.x-a.x,b.y-a.y)||1,sign=e.a<e.b?1:-1;
+  const d='M '+a.x+' '+a.y+' Q '+(mx+(b.y-a.y)*.07+(b.y-a.y)/magnitude*offset*sign)+' '+(my-(b.x-a.x)*.07-(b.x-a.x)/magnitude*offset*sign)+' '+b.x+' '+b.y;
+  const attrs={d,stroke:e.color,fill:'none','data-from':e.a,'data-to':e.b,'data-route':e.kind};
+  if(e.task){attrs['data-task-id']=e.task.id;attrs['data-request-id']=e.task.request||''}
+  const path=svg('path',{...attrs,class:e.task?'graph-link court-route':'graph-link',opacity:(e.task?0.88:prefs.layout==='sectors'?.17:1)*prefs.links/100},links);
+  if(e.task)svg('title',{},path).textContent=routeLabel(e.task)+' · '+a.label+' → '+b.label;
+  if(e.active&&prefs.motion>0&&prefs.links>0)svg('path',{...attrs,class:'graph-flow'},links).style.animationDuration=(140/prefs.motion)+'s'
  }
  if(radial){
   const shortcuts=svg('g',{class:'outer-shortcuts','aria-label':'Внешние значки разделов'},map);
@@ -327,6 +341,49 @@ function drawGraph(){
  }
 }
 const button=(caption,fn,cls='outline')=>{let b=el('button',cls,caption);b.type='button';b.onclick=fn;return b};
+const growthCache=new Map(),growthInflight=new Map();
+const evidenceLabels={provenance:'Подтверждённое основание',source:'Источник',evidence:'Доказательство',version:'Версия',published:'Опубликовано',adopted:'Освоено',scope:'Область знания',evaluated_skill_evidence:'Оценённая работа',common_evaluated_source:'Общий оценённый источник',evaluated_skill_of:'Навык агента',lesson_evidence:'Источник урока'};
+function addGrowth(body,a){
+ const host=el('section','inspectentry atlas-growth');host.dataset.agent=a.id;body.append(host);
+ const evidence=el('details','atlas-growth-details');evidence.append(el('summary','','Связи с источниками'));body.append(evidence);
+ evidence.addEventListener('toggle',async()=>{if(!evidence.open||evidence.dataset.loaded)return;evidence.dataset.loaded='1';const output=el('div','atlas-evidence-list');evidence.append(output);try{const data=await api('court-knowledge-state',{agent:a.id}),graph=data.graph||{},byId=new Map((graph.nodes||[]).map(n=>[n.id,n]));const links=(graph.links||[]).filter(l=>byId.has(l.source)&&byId.has(l.target));if(!links.length)output.append(el('p','muted','Нет подтверждённых связей.'));for(const link of links.slice(0,20)){const source=byId.get(link.source),target=byId.get(link.target);const line=el('p','',String(source.label||source.kind)+(source.active===false?' (история)':'')+' → '+String(target.label||target.kind)+(target.active===false?' (история)':''));line.dataset.source=source.id;line.dataset.target=target.id;line.title=evidenceLabels[link.kind]||link.kind;output.append(line)}}catch(e){delete evidence.dataset.loaded;output.remove();evidence.append(el('p','muted','Связи пока недоступны.'))}});
+ const render=data=>{
+  if(!host.isConnected)return;
+  host.replaceChildren(el('strong','','Развитие · подтверждённые результаты'));
+  const timeline=Array.isArray(data.timeline)?data.timeline:[],history=Array.isArray(data.history)?data.history:[],skills=Array.isArray(data.skills)?data.skills:[];
+  const sums=timeline.reduce((acc,r)=>({completed:acc.completed+(Number(r.completed)||0),evaluated:acc.evaluated+(Number(r.evaluated)||0),helped:acc.helped+(Number(r.helped)||0),failed:acc.failed+(Number(r.failed)||0)}),{completed:0,evaluated:0,helped:0,failed:0});
+  host.append(el('p','atlas-growth-summary','За дни с датой: '+sums.completed+' завершено · '+sums.evaluated+' оценено'));
+  if(!sums.evaluated)host.append(el('p','muted','Нет подтверждённых оценок.'));
+  else host.append(el('p','atlas-outcome-summary',sums.helped+' помогло · '+sums.failed+' не помогло'));
+  const dated=timeline.filter(r=>typeof r.date==='string').slice().sort((x,y)=>x.date.localeCompare(y.date)).slice(-7);
+  const max=Math.max(1,...dated.map(r=>Math.max(Number(r.completed)||0,Number(r.evaluated)||0)));
+  if(dated.length){
+   const chart=el('div','atlas-growth-chart');chart.setAttribute('aria-label','Последние дни · масштаб '+max+' завершённых или оценённых задач');
+   chart.append(el('p','atlas-chart-legend','Работа / оценка · UTC · шкала до '+max));
+   for(const date of dated){const row=el('div','atlas-growth-row'),label=el('span','',date.date);row.append(label);
+    for(const key of ['completed','evaluated']){const bar=el('progress','atlas-growth-'+key);bar.max=max;bar.value=Math.max(0,Number(date[key])||0);bar.setAttribute('aria-label',(key==='completed'?'Завершено':'Оценено')+' '+date.date+': '+bar.value);row.append(bar)}
+    row.append(el('span','',Number(date.completed||0)+' / '+Number(date.evaluated||0)));chart.append(row)
+   }host.append(chart)
+  }
+  if(skills.length){
+   const details=el('details','atlas-growth-details');details.append(el('summary','','Навыки · '+skills.length));
+   for(const skill of skills.slice(0,12))details.append(el('p','',String(skill.title||skill.id)+' · '+(skill.status==='evaluated'?(Number(skill.evaluated)||0)+' оценок': 'Пока не оценён')));
+   host.append(details)
+  }
+  if(history.length){
+   const details=el('details','atlas-growth-details');details.append(el('summary','','История результатов · '+history.length));
+   for(const r of history.slice(0,12)){const label=String(r.request_id||'').slice(0,8);details.append(el('p','atlas-history-row',atlasDate(r.created||r.completed_at)+' · '+label+' · '+statusText(r.status)+(r.lesson_outcome==='helped'?' · Помогло':r.lesson_outcome==='failed'?' · Не помогло':'')))}
+   host.append(details)
+  }
+ };
+ const cached=growthCache.get(a.id);
+ if(cached){render(cached.data);if(Date.now()-cached.time<12000)return}else host.append(el('p','muted','Загружаем подтверждённые результаты…'));
+ let pending=growthInflight.get(a.id);
+ if(!pending){
+  pending=api('court-growth',{agent:a.id}).then(data=>{growthCache.set(a.id,{data,time:Date.now()});return data}).finally(()=>growthInflight.delete(a.id));growthInflight.set(a.id,pending)
+ }
+ pending.then(render).catch(()=>{if(host.isConnected&&!cached)host.replaceChildren(el('strong','','Развитие'),el('p','muted','Данные пока недоступны.'))})
+}
 function inspect(){
  if(!atlas||!inspectorOpen)return;const n=nodes.get(selected)||nodes.get('empress'),body=$('inspectbody');body.replaceChildren();
  const a=atlas.agents.find(x=>x.id===n.agentId);
@@ -338,16 +395,16 @@ function inspect(){
  const branchToggle=()=>{if(!['memory','lessons','work'].includes(n.kind))return;const id=n.id;body.append(button(branchVisible(id)?'Свернуть записи на карте':'Раскрыть записи на карте',()=>{if(branchVisible(id)){expandedBranches.delete(id);collapsedBranches.add(id)}else{expandedBranches.add(id);collapsedBranches.delete(id)}drawGraph();inspect()}))};
  function courtEntries(){for(const task of (Array.isArray(atlas.court)?atlas.court:[]).filter(t=>a.id==='empress'||a.id===t.agent||t.steps?.some(x=>x.agent===a.id)).slice(0,6)){
   const steps=Array.isArray(task.steps)?task.steps:[],scope=(a.id==='empress'||a.id===task.agent)?steps:steps.filter(x=>x.agent===a.id);
-  const d=el('details','inspectentry'),summary=el('summary','',statusText(task.status)+' · '+short(task.question||'Поручение',48));d.append(summary);
-  for(const step of scope){const role=atlas.agents.find(x=>x.id===step.agent)?.name||step.agent;d.append(el('strong','',role+' · '+statusText(step.status)));const msg=step.report||step.error;if(msg)d.append(el('p','',msg))}
+  const d=el('details','inspectentry'),summary=el('summary','',statusText(task.status)+' · '+routeLabel(task));d.append(summary);
+  for(const step of scope){const role=atlas.agents.find(x=>x.id===step.agent)?.name||step.agent;d.append(el('strong','',role+' · '+statusText(step.status)));if(step.started)d.append(el('p','',atlasDate(step.started)))}
+
   body.append(d)
  }}
  if(n.kind==='court'){
   for(const a of atlas.agents)entry(a.name,a.description,button('Открыть ядро',()=>{selected=a.id;drawGraph();inspect()}));
  }else if(n.kind==='agent'){
   entry('Личная память',a.counts.memory+' подтверждённых записей');entry('Развитие',a.counts.lessons+' уроков из реальных результатов');entry('Работа',a.counts.complete+' завершено · '+a.counts.pending+' выполняется · '+a.counts.unknown+' не подтверждено');
-  const growth=atlas.growth?.[a.id]||a.growth;
-  if(growth&&typeof growth==='object'){const stats=Object.entries(growth).filter(([k,v])=>typeof v==='number'&&Number.isFinite(v));if(stats.length)entry('Подтверждённое развитие',stats.map(([k,v])=>({helped:'Помогло',failed:'Не помогло',shared:'Передано',completed:'Завершено',confirmed:'Подтверждено',received:'Освоено',available:'Доступно',documents:'Документы'}[k]||k)+': '+v).join(' · '))}
+  addGrowth(body,a);
   if(a.id==='empress')entry('Совет','Императрица собирает результаты поручений и формирует итог.');
   courtEntries();
   body.append(button('Открыть личный чат ↗',openChat,'gold'));
@@ -378,8 +435,8 @@ function inspect(){
  }
 }
 function statusText(s){return {complete:'Завершено',pending:'В работе',unknown:'Результат неизвестен',queued:'В очереди',cancelled:'Отменено'}[s]||s}
-function renderAtlas(){const sig=JSON.stringify(atlas);if(sig===signature)return;signature=sig;drawGraph();if(!nodes.has(selected))selected='empress';inspect()}
+function renderAtlas(){const sig=JSON.stringify(atlas);if(sig===signature)return;signature=sig;growthCache.clear();drawGraph();if(!nodes.has(selected))selected='empress';inspect()}
 async function refreshAtlas(){const seq=++refreshSeq;try{const data=await api('atlas');if(seq!==refreshSeq)return;atlas=data;renderAtlas()}catch(e){$('graphstats').textContent=e.message}}
-window.addEventListener('atlas-update',refreshAtlas);
+window.addEventListener('atlas-update',()=>{growthCache.clear();refreshAtlas()});
 setInterval(()=>{if(view==='atlas'&&!document.hidden)refreshAtlas()},1800);
 applyBox();api('map-settings').then(v=>{savedPrefs=v;prefs={...v};settingsLoaded=true;applyPrefs()}).catch(()=>{});refreshAtlas();

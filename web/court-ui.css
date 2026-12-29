@@ -1,0 +1,58 @@
+/* Quiet private chat: readable center, collapsible context panes. */
+#chatview{grid-template-columns:198px minmax(0,1fr);height:calc(100dvh - 95px)}
+#chatview.memory-open{grid-template-columns:198px minmax(0,1fr) 285px}
+#chatview.rail-closed{grid-template-columns:64px minmax(0,1fr)}
+#chatview.rail-closed.memory-open{grid-template-columns:64px minmax(0,1fr) 285px}
+#chatview>.court{padding:10px 8px; background:#101015}
+#chatview .railhead{display:flex;align-items:center;justify-content:space-between;padding:0 6px 6px;margin:0}
+#chatview .railhead h1{font-size:20px}
+#chatview .agents{gap:3px;margin:6px 0}
+#chatview .agent{background:transparent;padding:6px;gap:8px}
+#chatview .agent.active{background:#211e1a}
+#chatview .seal{width:34px;height:34px;font-size:17px}
+#chatview .agent strong{font-size:13px;font-weight:600}
+#chatview .agent small{font-size:10px}
+#chatview .courtnote{font-size:10px}
+#chatview.rail-closed .railhead h1,#chatview.rail-closed .agent>span:nth-child(2),#chatview.rail-closed .courtnote{display:none}
+#chatview.rail-closed .agent{justify-content:center;padding:5px}
+#chatview .hall{background:#101014}
+#chatview .hallhead{display:flex;align-items:center;gap:10px;padding:13px 22px;min-height:62px;background:#111116}
+#chatview .hallhead .eyebrow,#chatview .hallhead p{display:none}
+#chatview .hallhead h2{font-size:24px;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chat-head-actions{margin-left:auto;display:flex;align-items:center;gap:16px}
+#chatview .courttools,#chatview .novel-chat-button{position:static;font-size:12px;color:var(--muted)}
+#chatview .memory{background:#111116}
+#chatview .conversation{padding:28px max(24px,calc((100% - 760px)/2))}
+#chatview .message.assistant{font:17px/1.76 "Segoe UI",sans-serif;color:#eee9e2}
+#chatview .message.user{margin-left:18%;background:#242129;border:0;border-radius:14px;padding:12px 18px;font-size:15px}
+#chatview .message b{font-size:10px;letter-spacing:.7px}
+#chatview .composer{padding:12px max(24px,calc((100% - 790px)/2));background:#101014;border-top:0}
+#chatview .composer textarea{background:#1b191e;border-color:#39333b;border-radius:15px;padding:15px;font-size:15px;min-height:80px}
+#chatview .composerbar{margin-top:5px}
+#chatview .composerbar .gold{border-radius:24px;padding:7px 17px}
+.court-more-tabs{display:flex;gap:5px;border-top:1px solid var(--line);padding-top:8px;margin-bottom:16px}
+.court-more-tabs button{font-size:12px;padding:6px 10px}
+.court-more-tabs button[aria-pressed=true]{color:var(--gold);border-color:#bca16c;background:#302819}
+.court-quiet-form{display:grid;gap:9px;margin:12px 0;padding:13px;background:#0e0e12;border:1px solid var(--line);border-radius:8px}
+.court-quiet-form label{display:grid;gap:4px;color:var(--muted);font-size:12px}
+.court-quiet-form input,.court-quiet-form textarea,.court-quiet-form select{padding:8px 10px;font-size:13px}
+.court-quiet-form .check{display:flex;align-items:center}
+.court-quiet-form .check input{width:auto}
+.court-quiet-form button{justify-self:start}
+.court-quiet-actions{display:flex;gap:5px;flex-wrap:wrap;margin-top:8px}
+.court-quiet-actions button{padding:5px 9px;font-size:12px}
+.court-quiet-details{margin:12px 0;border-top:1px solid var(--line);padding-top:10px}
+.court-quiet-details>summary{cursor:pointer;color:var(--gold);font-size:13px}
+.court-meta{color:var(--muted);font-size:11px;overflow-wrap:anywhere}
+.court-preview-steps{display:grid;gap:6px;margin:8px 0}
+.court-preview-steps li{padding:5px 0;list-style:none;border-bottom:1px solid var(--line)}
+.court-preview-steps li small{display:block;color:var(--muted)}
+.court-quiet-row{display:flex;gap:9px;align-items:center}
+.court-quiet-row>*{min-width:0}
+.court-quiet-row select{width:auto;flex:1}
+#court-preview-plan{padding:10px 14px;border:1px solid #3b3427;border-radius:9px;margin:10px 0}
+.court-scope{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 10px}.court-scope>p{grid-column:1/-1;margin:4px 0}
+#court-reminder{color:#e6be7c;font-size:12px}
+.court-quiet-actions select{width:auto;padding:5px 9px;font-size:12px}
+.court-fact-graph{display:block;width:100%;height:auto;max-height:460px;margin:12px 0}
+#map-court-reminder{position:fixed;right:24px;bottom:24px;z-index:11;padding:8px 13px;border:1px solid #816438;background:#221c15;border-radius:20px;color:#edc886}
