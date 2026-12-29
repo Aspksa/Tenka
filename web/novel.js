@@ -41,11 +41,23 @@
   for(const p of book.parts){if(chapter!==p.chapter){chapter=p.chapter;root.append(el('div','chapter-label','Глава '+chapter))}
    const b=el('button','novel-part'+(part?.id===p.id?' active':''));b.type='button';b.append(el('span','part-index',String(p.part).padStart(2,'0')),el('span','',p.title),el('span','part-dot',p.status==='accepted'?'✓':'·'));b.onclick=()=>openPart(p.id).catch(msg);root.append(b)}
  }
+ const roleNames={writer:'Аямэ',chronicler:'Юкина',advisor:'Рэйна',tester:'Каори',mentor:'Хикари'};
+ const stepNames={writer:'Автор',chronicler:'Канон',advisor:'Сюжет',tester:'Ошибки',mentor:'Стиль'};
+ const stepStatus={queued:'Ожидает',pending:'Работает',complete:'Готово',unknown:'Не подтверждено',cancelled:'Не отправлено'};
+ function renderLive(steps=[]){
+  const root=$('literary-live');root.replaceChildren();root.hidden=!steps.some(x=>x.agent!=='writer');
+  if(root.hidden)return;root.append(el('span','eyebrow','ЛИТЕРАТУРНЫЙ СОВЕТ'));
+  const strip=el('div','literary-steps');for(const x of steps){const b=el('span','literary-chip '+x.status);b.append(el('b','',roleNames[x.agent]||x.agent),el('small','',stepStatus[x.status]||x.status));strip.append(b)}root.append(strip)
+ }
+ $('literary-council').onchange=()=>{$('literary-reviewer').hidden=!$('literary-council').checked||!currentDraft()};
  function renderCanon(){
   const root=$('novel-canon');root.replaceChildren();if(!book)return;
   root.append(el('h3','','Подтверждённый канон · '+book.canon.length));
   if(!book.canon.length)root.append(el('p','muted','Канон пока пуст. Начальные факты можно задать в замысле.'));
   for(const x of book.canon){const box=el('div','canon-entry');box.append(el('strong','',x.key+': '+x.value),el('small','',x.source));root.append(box)}
+  const lessons=$('literary-lessons');lessons.replaceChildren(el('h3','','Подтверждённый литературный опыт'));
+  if(!book.literary_lessons?.length)lessons.append(el('p','muted','Оцени конкретный результат Аямэ или совета, чтобы здесь появился урок этого романа.'));
+  for(const x of book.literary_lessons||[]){const d=el('div','canon-entry');d.append(el('strong','',x.outcome==='helped'?'Помогло':'Не помогло'),el('p','',x.text));const b=el('button','quiet','Отозвать урок');b.onclick=async()=>{if(!confirm('Отозвать этот урок из будущих сцен?'))return;try{await flush();book=await api('delete-literary-lesson',{id:x.id});renderCanon();if(part)renderPart(await api('novel-part',{novel_id:part.novel_id,id:part.id}));status('Урок отозван')}catch(e){msg(e)}};d.append(b);lessons.append(d)}
   if(book.changes.length){const d=el('details','canon-changes');d.append(el('summary','','История изменений канона'));for(const x of book.changes)d.append(el('p','',x.key+': '+x.before+' → '+x.after+' · '+x.source));root.append(d)}
  }
  function setTab(t){tab=t;$('novel-footer-actions').hidden=t!=='write'||!book;document.querySelector(".novelworkspace").scrollTop=0;for(const id of ['write','read','memory']){$('novel-'+id).hidden=id!==t;$('novel-'+id+'-tab').classList.toggle('active',id===t)}if(t==='read')renderReader()}
@@ -57,12 +69,12 @@
   $('part-state').textContent=p.status==='accepted'?'Принято':'Черновик';
   $('part-state').classList.toggle('accepted',p.status==='accepted');
   $('allowcanon').checked=false;$('allowcanon-wrap').hidden=p.status==='accepted';
-  $('accepted-actions').hidden=p.status!=='accepted';$('draft-actions').hidden=p.status==='accepted';
+  $('accepted-actions').hidden=p.status!=='accepted';$('draft-actions').hidden=p.status==='accepted';$('literary-toggle').hidden=p.status==='accepted';$('literary-reviewer').hidden=p.status==='accepted'||!$('literary-council').checked;
   const latest=book.parts.at(-1)?.id===p.id;
   for(const id of ['novel-next-part','novel-next-chapter','novel-reopen'])$(id).hidden=!latest;
   for(const id of ['novel-save','novel-review','novel-rewrite','novel-generate','novel-accept'])$(id).hidden=p.status==='accepted';
   if(!dirty)setSaved(p.status==='accepted'?'Зафиксировано':'Сохранено локально');
-  renderCount();renderToc();renderResults();if(tab==='read')renderReader()
+  renderCount();renderToc();renderResults();renderLive((p.generations||[]).find(x=>x.status==='pending')?.steps||[]);if(tab==='read')renderReader()
  }
  async function openPart(id){await flush();const p=await api('novel-part',{novel_id:book.novel.id,id});renderPart(p);status('');if(p.generations.some(x=>x.status==='pending'))monitor(p.generations.find(x=>x.status==='pending').id).catch(msg)}
  async function openBook(id){await flush();book=await api('novel-state',{id});part=null;$('novel-empty').hidden=true;$('novel-editor').hidden=false;$('novel-name').textContent=book.novel.title;$('novel-export').disabled=false;$('novel-create').hidden=true;renderShelf();renderCanon();renderToc();setTab('write');try{localStorage.setItem('tenka-novel-last',String(id))}catch(_){}if(book.parts.length)await openPart(book.parts.at(-1).id)}
@@ -101,20 +113,23 @@
   await openPart(part.id);await refreshBook();status('Часть принята. Память и канон обновлены.')
  }catch(e){$('part-facts-settings').open=true;msg(e)}};
  $('novel-find-memory').onclick=async()=>{try{await flush();const r=await api('novel-context',{novel_id:book.novel.id,id:part.id,question:fields.intent.value});const root=$('novel-memory-results');root.replaceChildren();root.append(el('p','muted','Подобрано частей: '+r.memory.length+' из '+r.accepted_before+' · фактов: '+r.canon.length+' из '+r.canon_total));for(const x of r.memory){const b=el('div','canon-entry');b.append(el('strong','','Глава '+x.chapter+', часть '+x.part+' · '+x.title),el('p','',x.summary));root.append(b)}}catch(e){msg(e)}};
- async function prepare(mode){try{
+ async function prepare(mode,reviewId=null,forceSingle=false){try{
   if(pendingId)throw Error('Дождись завершения текущей генерации');await flush();prepared=null;$('novel-confirm').disabled=true;$('novel-preview-text').textContent='';$('novel-preview-status').textContent='';$('novel-preview-dialog').showModal();
-  const p=await api('novel-preview',{novel_id:book.novel.id,id:part.id,mode,question:fields.intent.value});prepared=p;$('novel-preview-model').textContent='Модель: '+p.model;
-  const k=p.context;$('novel-preview-note').textContent='Канон: '+k.canon_selected+'/'+k.canon_total+' · память: '+k.memory_selected+'/'+k.accepted_before+(k.draft_truncated?' · показан фрагмент рукописи, не весь текст':'');
-  $('novel-preview-text').textContent=p.messages.map(m=>m.role.toUpperCase()+':\n'+m.content).join('\n\n');$('novel-confirm').disabled=false
+  const p=await api('novel-preview',{novel_id:book.novel.id,id:part.id,mode,question:fields.intent.value,council:!forceSingle&&$('literary-council').checked,reviewer:forceSingle?'auto':$('literary-reviewer').value,review_id:reviewId});prepared=p;$('novel-preview-model').textContent=p.model+' · вызовов: '+p.call_count;
+  const k=p.context;$('novel-preview-note').textContent='Канон: '+k.canon_selected+'/'+k.canon_total+' · память: '+k.memory_selected+'/'+k.accepted_before+' · уроков: '+k.lessons_selected+(k.draft_truncated?' · показан фрагмент рукописи, не весь текст':'');
+  const all=[{name:'Аямэ — автор',messages:p.messages},...(p.review_calls||[]).map(x=>({name:x.name+' — '+x.role,messages:x.messages}))];
+  $('novel-preview-text').textContent=all.map(x=>x.name+'\n'+x.messages.map(m=>m.role.toUpperCase()+':\n'+m.content).join('\n\n')).join('\n\n──────────\n\n');
+  $('literary-cost-note').textContent=p.call_count===1?'Один запрос. Только показанный контекст. Автоповтора нет.':'До '+p.call_count+' последовательных запросов. Проверяющие получат только показанные выдержки и до 4500 символов фактического результата Аямэ. Тариф зависит от выбранной модели; без автоповтора.';
+  $('novel-confirm').disabled=false
  }catch(e){if($('novel-preview-dialog').open)$('novel-preview-status').textContent=e.message;else msg(e)}}
  $('novel-generate').onclick=()=>prepare('continue');$('novel-review').onclick=()=>prepare('review');$('novel-rewrite').onclick=()=>prepare('rewrite');
  $('novel-confirm').onclick=async()=>{if(!prepared||pendingId)return;const id=prepared.id;prepared=null;$('novel-confirm').disabled=true;$('novel-preview-dialog').close();pendingId=id;status('Аямэ пишет…');try{await api('novel-send',{id});window.dispatchEvent(new Event('atlas-update'));await monitor(id)}catch(e){pendingId=null;msg(e);try{const r=await api('novel-generation',{id});if(r.status==='pending')await monitor(id)}catch(_){} }};
  async function monitor(id){
   const seq=++pollSeq;pendingId=id;status('Аямэ работает над частью…');
-  try{let r;for(let i=0;i<200;i++){r=await api('novel-generation',{id});if(seq!==pollSeq)return;if(r.status!=='pending')break;await sleep(600)}
+  try{let r;for(let i=0;i<200;i++){r=await api('novel-generation',{id});if(seq!==pollSeq)return;if(r.status!=='pending')break;if(part?.id===r.part_id&&book?.novel.id===r.novel_id)renderLive(r.steps||[]);const stage=(r.steps||[]).find(x=>x.status==='pending');status(stage?(roleNames[stage.agent]||stage.agent)+' · '+(stepNames[stage.agent]||'Проверка')+' работает…':'Совет готовит следующий этап…');window.dispatchEvent(new Event('atlas-update'));await sleep(600)}
    if(r.status==='pending'){status('Работа продолжается. При повторном открытии части результат будет проверен.');return}
    if(part?.id===r.part_id&&book?.novel.id===r.novel_id){await flush();const fresh=await api('novel-part',{novel_id:r.novel_id,id:r.part_id});renderPart(fresh)}
-   status(r.status==='complete'?'Аямэ завершила. Результат сохранён отдельно; рукопись не изменена.':r.error||'Результат не подтверждён');
+   status(r.error||(r.status==='complete'?'Результат и доклады сохранены отдельно; рукопись не изменена.':'Результат не подтверждён'));
   }catch(e){msg(e)}finally{if(seq===pollSeq)pendingId=null;window.dispatchEvent(new Event('atlas-update'))}
  }
  function renderResults(){
@@ -124,7 +139,23 @@
    box.append(el('summary','',mode+' · '+({complete:'готово',pending:'в работе',unknown:'не подтверждено'}[g.status]||g.status)+(g.applied?' · внесено':'')));
    if(g.answer){box.append(el('div','generation-text',g.answer));const actions=el('div','writer-actions');const copy=el('button','quiet','Копировать');copy.onclick=async()=>{try{await navigator.clipboard.writeText(g.answer);status('Скопировано')}catch(e){msg(e)}};actions.append(copy);
     if(currentDraft()&&g.mode!=='review'&&!g.applied){const b=el('button','gold',g.mode==='continue'?'Добавить к рукописи':'Заменить черновик');b.onclick=async()=>{if(g.mode==='rewrite'&&!confirm('Заменить текущий черновик этой редакцией?'))return;try{await flush();const next=await api('apply-novel-generation',{id:g.id,revision:part.revision});renderPart(next);await refreshBook();document.querySelector(".novelworkspace").scrollTop=0;status('Рукопись обновлена')}catch(e){msg(e)}};actions.append(b)}box.append(actions);
-   }else if(g.error)box.append(el('p','muted',g.error));root.append(box)}
+   }if(g.error)box.append(el('p','muted',g.error));
+   if((g.steps||[]).some(x=>x.agent!=='writer')){
+     const court=el('div','literary-board');court.append(el('h4','','Литературный совет'));
+     const strip=el('div','literary-steps');
+     for(const x of g.steps){const chip=el('span','literary-chip '+x.status);chip.append(el('b','',roleNames[x.agent]||x.agent),el('small','',stepStatus[x.status]||x.status));strip.append(chip)}
+     court.append(strip);
+     for(const x of g.steps.filter(x=>x.agent!=='writer')){const d=el('details','literary-report');d.append(el('summary','',(roleNames[x.agent]||x.agent)+' · '+(stepNames[x.agent]||'Доклад')+' · '+(stepStatus[x.status]||x.status)));if(x.report)d.append(el('div','generation-text',x.report));else if(x.error)d.append(el('p','muted',x.error));court.append(d)}
+     if(currentDraft()&&(g.mode==='review'||g.applied)&&g.steps.some(x=>x.agent!=='writer'&&x.status==='complete')){const b=el('button','outline','Доработать по докладам');b.onclick=()=>prepare('rewrite',g.id,true);court.append(b)}
+     box.append(court)
+   }
+   if(g.status==='complete'){
+     const lesson=el('details','literary-feedback');lesson.append(el('summary','',g.lesson?'Урок из результата ✓':'Оценить и сохранить урок'));
+     const select=el('select');select.setAttribute('aria-label','Оценка результата');select.append(new Option('Помогло','helped'),new Option('Не помогло','failed'));select.value=g.lesson?.outcome||'helped';
+     const note=el('textarea');note.rows=2;note.maxLength=1000;note.placeholder='Какой приём сохранить для этого романа?';note.setAttribute('aria-label','Литературный урок');note.value=g.lesson?.text||'';
+     const b=el('button','outline','Сохранить урок');b.onclick=async()=>{try{await flush();if(!g.applied&&g.mode!=='review'&&!confirm('Урок изменит контекст романа. Сохранённый кандидат останется доступен, но автоматическое внесение потребует свежей генерации. Продолжить?'))return;book=await api('save-literary-lesson',{id:g.id,outcome:select.value,text:note.value});renderCanon();renderPart(await api('novel-part',{novel_id:part.novel_id,id:part.id}));status('Урок сохранён только в памяти этого романа')}catch(e){msg(e)}};lesson.append(select,note,b);box.append(lesson)
+   }
+   root.append(box)}
  }
  $('novel-export').onclick=async()=>{try{await flush();const out=await api('export-novel',{id:book.novel.id});const url=URL.createObjectURL(new Blob([out.text],{type:'text/markdown;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=(out.title.replace(/[<>:"/\\|?*\x00-\x1f]/g,'_').slice(0,100)||'Роман')+'.md';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);status('Экспорт принятых частей готов')}catch(e){msg(e)}};
 })();

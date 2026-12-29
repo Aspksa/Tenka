@@ -133,7 +133,7 @@ function packedCells(kind,theta,width){
  return pts
 }
 const activeCourt=()=>Array.isArray(atlas?.court)?atlas.court.filter(t=>t.status==='pending'):[];
-const executing=r=>r.status==='pending'&&!activeCourt().some(t=>t.id===r.id&&!t.steps?.some(step=>step.agent==='empress'&&step.status==='pending'));
+const executing=r=>r.status==='pending'&&!activeCourt().some(t=>t.id===r.id&&!t.steps?.some(step=>step.agent===(t.agent||'empress')&&step.status==='pending'));
 function runningCount(counts){const active=activeCourt(),ids=new Set(active.flatMap(t=>[t.id,...(t.steps||[]).map(s=>s.request_id)]));const courtRows=atlas.agents.flatMap(a=>a.requests||[]).filter(r=>r.status==='pending'&&ids.has(r.id)).length;return Math.max(0,counts.pending-courtRows)+active.length}
 function buildNodes(){
  nodes=new Map();edges=[];sectorGuides=[];
@@ -178,16 +178,17 @@ function buildNodes(){
  for(const t of activeCourt()){
   for(const step of (Array.isArray(t.steps)?t.steps:[])){
    if(step.status!=='pending'||!nodes.has(step.agent))continue;
+   if(t.kind==='literary'){if(step.agent!=='writer')routeEdges.push({from:'writer',to:step.agent,kind:'literary',color:colors[step.agent]||colors.work});continue}
    if(step.agent==='empress'){
     for(const report of t.steps.filter(r=>r.agent!=='empress'&&r.status==='complete'&&nodes.has(r.agent)))routeEdges.push({from:report.agent,to:'empress'})
    }else routeEdges.push({from:'empress',to:step.agent})
   }
  }
  for(const a of roster.filter(a=>a.id!=='empress')){
-  const active=routeEdges.some(r=>r.to===a.id||r.from===a.id);
+  const active=routeEdges.some(r=>(r.to===a.id||r.from===a.id)&&(r.to==='empress'||r.from==='empress'));
   if(queen&&!active)link(queen.id,a.id,colors[a.id]||colors.maid)
  }
- for(const edge of routeEdges)link(edge.from,edge.to,colors[edge.from==='empress'?edge.to:edge.from]||colors.work,true,'court');
+ for(const edge of routeEdges)link(edge.from,edge.to,edge.color||colors[edge.from==='empress'?edge.to:edge.from]||colors.work,true,edge.kind||'court');
  for(const a of roster){
   const owner=nodes.get(a.id),{theta:heading}=guides.get(a.id);
   const defs=[['canon','Канон',[],1],['memory','Память',memoryRecords(a),a.counts.memory+extrasFor(a).length],['lessons','Развитие',a.lessons||[],a.counts.lessons],['work','Работа',a.requests||[],a.counts.requests]];
@@ -335,8 +336,8 @@ function inspect(){
  const openChat=()=>showView('chat',a.id);
  const openRecord=id=>{const branch=id.split(':').slice(0,2).join(':');expandedBranches.add(branch);collapsedBranches.delete(branch);selected=id;drawGraph();inspect()};
  const branchToggle=()=>{if(!['memory','lessons','work'].includes(n.kind))return;const id=n.id;body.append(button(branchVisible(id)?'Свернуть записи на карте':'Раскрыть записи на карте',()=>{if(branchVisible(id)){expandedBranches.delete(id);collapsedBranches.add(id)}else{expandedBranches.add(id);collapsedBranches.delete(id)}drawGraph();inspect()}))};
- function courtEntries(){for(const task of (Array.isArray(atlas.court)?atlas.court:[]).filter(t=>a.id==='empress'||t.steps?.some(x=>x.agent===a.id)).slice(0,6)){
-  const steps=Array.isArray(task.steps)?task.steps:[],scope=a.id==='empress'?steps:steps.filter(x=>x.agent===a.id);
+ function courtEntries(){for(const task of (Array.isArray(atlas.court)?atlas.court:[]).filter(t=>a.id==='empress'||a.id===t.agent||t.steps?.some(x=>x.agent===a.id)).slice(0,6)){
+  const steps=Array.isArray(task.steps)?task.steps:[],scope=(a.id==='empress'||a.id===task.agent)?steps:steps.filter(x=>x.agent===a.id);
   const d=el('details','inspectentry'),summary=el('summary','',statusText(task.status)+' · '+short(task.question||'Поручение',48));d.append(summary);
   for(const step of scope){const role=atlas.agents.find(x=>x.id===step.agent)?.name||step.agent;d.append(el('strong','',role+' · '+statusText(step.status)));const msg=step.report||step.error;if(msg)d.append(el('p','',msg))}
   body.append(d)

@@ -10,6 +10,7 @@ from court import CourtMixin
 from research import ResearchMixin
 from court_tools import CourtToolsMixin
 from novel import NovelMixin
+from literary_council import LiteraryCouncilMixin
 
 ROOT = Path(__file__).resolve().parent
 BASE = "https://foundation-models.api.cloud.ru/v1"
@@ -51,7 +52,7 @@ class Provider:
         if not isinstance(answer,str) or not answer.strip():raise ValueError("Пустой ответ модели")
         return answer
 
-class App(KnowledgeMixin,CourtMixin,ResearchMixin,CourtToolsMixin,NovelMixin):
+class App(KnowledgeMixin,CourtMixin,ResearchMixin,CourtToolsMixin,NovelMixin,LiteraryCouncilMixin):
     def __init__(self, path, provider=None):
         self.path=Path(path);self.path.parent.mkdir(parents=True,exist_ok=True)
         self.provider=provider or Provider();self.key="";self.models=[];self.model="";self.lock=threading.RLock()
@@ -69,6 +70,7 @@ class App(KnowledgeMixin,CourtMixin,ResearchMixin,CourtToolsMixin,NovelMixin):
             self.init_court(c)
             self.init_court_tools(c)
             self.init_novels(c)
+            self.init_literary_council(c)
     @contextmanager
     def db(self):
         c=sqlite3.connect(self.path,timeout=10)
@@ -143,7 +145,7 @@ class App(KnowledgeMixin,CourtMixin,ResearchMixin,CourtToolsMixin,NovelMixin):
                 requests=[dict(r) for r in c.execute("SELECT id,question,status,error,model FROM requests WHERE agent=? ORDER BY (status='pending') DESC,rowid DESC LIMIT 12",(a,))]
                 lessons=[dict(r) for r in c.execute("SELECT id,request_id,outcome,text,created FROM lessons WHERE agent=? ORDER BY id DESC LIMIT 12",(a,))]
                 result.append({"id":a,"name":k["name"],"role":k["role"],"description":k["description"],"counts":counts,"memory":mem,"requests":requests,"lessons":lessons,"growth":self.growth_summary(a)})
-        return {"agents":result,"court":self.court_tasks(),"growth":{a["id"]:a["growth"] for a in result},"knowledge_graph":self.knowledge_graph()}
+        return {"agents":result,"court":self.court_tasks()+self.literary_tasks(),"growth":{a["id"]:a["growth"] for a in result},"knowledge_graph":self.knowledge_graph()}
     def save_lesson(self,agent,request_id,outcome,text):
         kernel(agent)
         if outcome not in ("helped","failed") or not isinstance(text,str) or not 1<=len(text.strip())<=2000:
@@ -160,7 +162,7 @@ class App(KnowledgeMixin,CourtMixin,ResearchMixin,CourtToolsMixin,NovelMixin):
         if not match:return None
         with self.db() as c:
             if c.execute("SELECT 1 FROM requests WHERE status='pending'").fetchone():raise ValueError("Сначала дождись завершения поручения")
-            r=c.execute("SELECT id,question FROM requests WHERE agent=? AND status='complete' AND NOT EXISTS(SELECT 1 FROM novel_generations ng WHERE ng.id=requests.id) ORDER BY rowid DESC LIMIT 1",(agent,)).fetchone()
+            r=c.execute("SELECT id,question FROM requests WHERE agent=? AND status='complete' AND NOT EXISTS(SELECT 1 FROM novel_generations ng WHERE ng.id=requests.id) AND NOT EXISTS(SELECT 1 FROM literary_steps ls WHERE ls.request_id=requests.id) ORDER BY rowid DESC LIMIT 1",(agent,)).fetchone()
         if not r:raise ValueError("Нет завершённого запроса для этого урока")
         return {"request_id":r["id"],"question":r["question"],"outcome":"failed" if match[1].casefold().startswith("не") else "helped","text":match[2].strip()}
     def delete_lesson(self,agent,id):
@@ -275,7 +277,7 @@ def handler(app):
                 "/api/role-tools":app.role_tools,"/api/writing-stats":app.writing_stats,"/api/list-recipes":app.list_recipes,"/api/save-recipe":app.save_recipe,"/api/delete-recipe":app.delete_recipe,"/api/run-recipe":app.run_recipe,
                 "/api/list-novels":app.list_novels,"/api/create-novel":app.create_novel,"/api/novel-state":app.novel_state,"/api/novel-part":app.novel_part,"/api/save-novel":app.save_novel,
                 "/api/new-novel-part":app.new_novel_part,"/api/save-novel-part":app.save_novel_part,"/api/accept-novel-part":app.accept_novel_part,"/api/reopen-novel-part":app.reopen_novel_part,
-                "/api/novel-context":app.novel_context,"/api/novel-preview":app.novel_preview,"/api/novel-send":app.novel_send,"/api/novel-generation":app.novel_generation,"/api/apply-novel-generation":app.apply_novel_generation,"/api/export-novel":app.export_novel}
+                "/api/novel-context":app.novel_context,"/api/novel-preview":app.novel_preview,"/api/novel-send":app.novel_send,"/api/novel-generation":app.novel_generation,"/api/apply-novel-generation":app.apply_novel_generation,"/api/export-novel":app.export_novel,"/api/plan-literary-review":app.plan_literary_review,"/api/save-literary-lesson":app.save_literary_lesson,"/api/delete-literary-lesson":app.delete_literary_lesson}
                 if self.path not in routes:self.respond(404,{"error":"Не найдено"});return
                 # Mutations affecting prepared local context serialize with send-time checks.
                 mutations={"/api/save-memory","/api/delete-memory","/api/save-lesson","/api/delete-lesson","/api/share-lesson","/api/revoke-shared","/api/adopt-shared","/api/unadopt-shared","/api/import-document","/api/delete-document","/api/save-recipe","/api/delete-recipe","/api/run-recipe"}
