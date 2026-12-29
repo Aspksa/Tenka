@@ -16,3 +16,4 @@ jobs:
       - run: node --check web/atlas.js
       - run: node --check web/novel.js
       - run: node --check web/story.js
+      - run: node --check web/life.js

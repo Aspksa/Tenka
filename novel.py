@@ -100,11 +100,13 @@ class NovelMixin:
             n=self._novel(c,id)
             parts=[dict(r) for r in c.execute("SELECT id,chapter,part,title,status,revision,length(body) AS chars,updated FROM novel_parts WHERE novel_id=? ORDER BY chapter,part",(id,))]
             canon,history=self._canon(c,n)
-            return {"novel":dict(n),"parts":parts,"canon":list(canon.values()),"changes":history[-30:],"literary_lessons":[dict(r) for r in c.execute("SELECT id,generation_id,outcome,text,created FROM literary_lessons WHERE novel_id=? ORDER BY id DESC LIMIT 50",(id,))]}
+            return {"novel":dict(n),"parts":parts,"volumes":self._volumes(c,id),"canon":list(canon.values()),"changes":history[-30:],"literary_lessons":[dict(r) for r in c.execute("SELECT id,generation_id,outcome,text,created FROM literary_lessons WHERE novel_id=? ORDER BY id DESC LIMIT 50",(id,))]}
     def novel_part(self,novel_id,id):
         with self.db() as c:
             self._novel(c,novel_id)
             p=dict(self._part(c,novel_id,id))
+            from novel_structure import scene_index
+            p["scenes"]=scene_index(p["body"])
             p["generations"]=[dict(r) for r in c.execute("SELECT id,mode,model,status,answer,error,applied,revision,novel_revision FROM novel_generations WHERE part_id=? AND novel_id=? ORDER BY created DESC,rowid DESC LIMIT 8",(id,novel_id))]
             for g in p["generations"]:
                 g["steps"]=self._literary_steps(c,g["id"])
@@ -154,6 +156,11 @@ class NovelMixin:
             if p["revision"]!=_id(revision) or not p["body"].strip() or not p["summary"].strip():raise ValueError("Сохрани рукопись и её краткое содержание")
             if c.execute("SELECT 1 FROM novel_generations WHERE part_id=? AND status='pending'",(id,)).fetchone():raise ValueError("Дождись завершения генерации")
             before,_=self._canon(c,n);proposed=_facts(p["facts"])
+            # Transferred literal candidates are evidence, not inferred facts.
+            # A later edit may invalidate their source; never accept an absent
+            # quotation merely because it was transferred before editing.
+            stale=[v["key"] for k,v in proposed.items() if k.startswith(("цитата · имя ·","цитата · действие ·","цитата · событие ·")) and v["value"] not in p["body"]]
+            if stale:raise ValueError("Цитаты не найдены в текущем тексте. Исправь или удали их из фактов: "+"; ".join(stale)[:1000])
             conflicts=[f"{v['key']}: {before[k]['value']} → {v['value']}" for k,v in proposed.items() if k in before and before[k]["value"]!=v["value"]]
             if conflicts and not allow_changes:raise ValueError("Изменения канона требуют подтверждения: "+"; ".join(conflicts)[:2000])
             now=int(time.time());c.execute("UPDATE novel_parts SET status='accepted',revision=revision+1,updated=? WHERE id=?",(now,id))
@@ -167,15 +174,17 @@ class NovelMixin:
             if last["id"]!=id:raise ValueError("Вернуть можно только последнюю часть: последующие зависят от неё")
             now=int(time.time());c.execute("UPDATE novel_parts SET status='draft',revision=revision+1,updated=? WHERE id=?",(now,id));c.execute("UPDATE novels SET revision=revision+1,updated=? WHERE id=?",(now,novel_id))
         return self.novel_state(novel_id)
-    def _episode_recall(self,c,n,p,query):
+    def _episode_recall(self,c,n,p,query,focus=None):
         # Literal, morphology-tolerant search through actual accepted prose,
         # not only author summaries. Scan within this novel and earlier parts.
-        if not query:return [],0
+        focus=focus or set()
+        if not query and not focus:return [],0
+        def rank(text):return 3*_score(query,text)+_score(focus,text)
         import heapq
         best=[];matches=0
         for row in c.execute("""SELECT id,chapter,part,title,body FROM novel_parts WHERE novel_id=? AND status='accepted'
             AND (chapter<? OR (chapter=? AND part<?)) ORDER BY chapter,part""",(n["id"],p["chapter"],p["chapter"],p["part"])):
-            score=_score(query,row["body"])
+            score=rank(row["body"])
             if not score:continue
             matches+=1
             r=dict(row);item=(score,r["chapter"],r["part"],r["id"],r)
@@ -184,31 +193,46 @@ class NovelMixin:
         result=[]
         for _,_,_,_,row in sorted(best,reverse=True)[:4]:
             body=row["body"];windows=[(start,body[start:start+780]) for start in range(0,len(body),620)]
-            start,excerpt=max(windows,key=lambda x:(_score(query,x[1]),-x[0])) if windows else (0,"")
+            start,excerpt=max(windows,key=lambda x:(rank(x[1]),-x[0])) if windows else (0,"")
             if excerpt:result.append({"id":row["id"],"chapter":row["chapter"],"part":row["part"],"title":row["title"],"excerpt":excerpt,"offset":start,"truncated":len(excerpt)<len(body)})
         return result,matches
 
     def _context(self,c,n,p,question):
         canon,_=self._canon(c,n,(p["chapter"],p["part"]));query=set(sorted(set(_words(question+" "+p["intent"]+" "+p["body"][-1000:])))[:100])
+        # Automatic memory focus combines the saved scene and explicit task
+        # with relevant names, places and unresolved hooks from eligible state.
+        world=self.world_context(c,n,p,question)
+        life=self.life_context(c,n,p,question)
+        hints=[]
+        for x in world.get("characters",[])[:4]:
+            name=x.get("name","")
+            if name and (not query or _score(query,name)>0):hints.append(name)
+        for x in life.get("states",[])[:2]:
+            if x.get("character_name"):hints.append(x["character_name"])
+            if x.get("location"):hints.append(x["location"])
+        for x in life.get("hooks",[])[:2]:
+            if x.get("title"):hints.append(x["title"])
+        focus=set(sorted(set(_words(" ".join(hints)))-query)[:16])
+        def rank(text):return 3*_score(query,text)+_score(focus,text)
         # Include preceding accepted parts only; precise source IDs and summaries.
         rows=[dict(r) for r in c.execute("""SELECT id,chapter,part,title,summary,facts,substr(body,-1600) AS tail FROM novel_parts WHERE novel_id=? AND status='accepted'
            AND (chapter<? OR (chapter=? AND part<?)) ORDER BY chapter DESC,part DESC""",(n["id"],p["chapter"],p["chapter"],p["part"]))]
-        recent=rows[:2];ranked=sorted(rows[2:],key=lambda r:(_score(query,r["summary"]+" "+r["facts"]+" "+r["title"]),r["chapter"],r["part"]),reverse=True)
-        picked=recent+[r for r in ranked if _score(query,r["summary"]+" "+r["facts"]+" "+r["title"])>0][:4]
+        recent=rows[:2];ranked=sorted(rows[2:],key=lambda r:(rank(r["summary"]+" "+r["facts"]+" "+r["title"]),r["chapter"],r["part"]),reverse=True)
+        picked=recent+[r for r in ranked if rank(r["summary"]+" "+r["facts"]+" "+r["title"])>0][:4]
         memory=[{"id":r["id"],"chapter":r["chapter"],"part":r["part"],"title":r["title"],"summary":r["summary"][:850]} for r in picked]
-        current=list(canon.values());current.sort(key=lambda x:_score(query,x["key"]+" "+x["value"]),reverse=True)
+        current=list(canon.values());current.sort(key=lambda x:rank(x["key"]+" "+x["value"]),reverse=True)
         chosen=[];used=0
         for v in current:
             length=len(json.dumps(v,ensure_ascii=False))
             if used+length>5500:continue
             used+=length;chosen.append(v)
-        episodes,matches=self._episode_recall(c,n,p,query)
-        return {"canon":chosen,"canon_total":len(canon),"memory":memory,"episodes":episodes,"episode_matches":matches,"accepted_before":len(rows),"previous_tail":recent[0]["tail"] if recent else ""}
+        episodes,matches=self._episode_recall(c,n,p,query,focus)
+        return {"world":world,"life":life,"focus_terms":sorted(focus),"canon":chosen,"canon_total":len(canon),"memory":memory,"episodes":episodes,"episode_matches":matches,"accepted_before":len(rows),"previous_tail":recent[0]["tail"] if recent else ""}
     def novel_context(self,novel_id,id,question=""):
         question=_text(question,"Задание",4000,True)
         with self.db() as c:
             n=self._novel(c,novel_id);p=self._part(c,novel_id,id)
-            return {**self._context(c,n,p,question),"world":self.world_context(c,n,p,question)}
+            return self._context(c,n,p,question)
     def novel_preview(self,novel_id,id,mode,question="",council=False,reviewer="auto",review_id=None,approach="auto"):
         if mode not in MODES or type(council) is not bool:raise ValueError("Неверный режим")
         if review_id is not None and mode!="rewrite":raise ValueError("Доклады используются для доработки")
@@ -228,32 +252,49 @@ class NovelMixin:
             # instruction. Final payload shown exactly to the user.
             data=json.loads(msg[1]["content"].split("\n",1)[1])
             data["lessons"]=self._literary_lessons(c,novel_id,question+" "+p["intent"])
-            data["world"]=self.world_context(c,n,p,question)
+            data["world"]=ctx["world"]
+            data["life"]=ctx["life"]
+            data["focus_terms"]=ctx["focus_terms"]
+            data["volume"]=next((v for v in self._volumes(c,novel_id) if v["start_chapter"]<=p["chapter"]<=v["end_chapter"]),None)
+            from novel_structure import scene_index
+            data["scenes_in_part"]=scene_index(p["body"])[-4:]
             data["episodes"]=ctx["episodes"]
             data["episode_matches"]=ctx["episode_matches"]
             plan=self.scene_plan(novel_id,id,question,approach)
             data["scene_plan"]={"approach":plan["approach"],"label":plan["label"],"beats":plan["beats"],"checks":plan["checks"]}
-            msg[0]["content"]+="\nСценический подход: "+plan["instruction"]+"\nИспользуй карточки, знания героев и утверждённую хронологию; запланированные арки не являются произошедшими событиями. Не раскрывай герою сведения, которых он ещё не знает."
+            msg[0]["content"]+="\nСценический подход: "+plan["instruction"]+"\nИспользуй карточки, знания героев и утверждённую хронологию; запланированные арки не являются произошедшими событиями. Не раскрывай герою сведения, которых он ещё не знает. Учитывай подтверждённое физическое и эмоциональное состояние, отношения и развитие до сцены; открытые нити не разрешай без причин. Цитаты из черновика — свидетельства текста, не смысловые факты."
             data["review_reports"]=self._selected_reports(c,novel_id,id,review_id)
             if data["review_reports"]:msg[0]["content"]+=" Учитывай выбранные доклады как рекомендации, а не как установленный канон; сохраняй авторский контроль."
             msg[1]["content"]="Контекст только этого романа:\n"+json.dumps(data,ensure_ascii=False)
+            def drop_group(group,keys,minimum=0):
+                target=data[group]
+                for k in keys:
+                    if len(target.get(k,[]))>minimum:
+                        target[k].pop()
+                        if isinstance(target.get("selected"),dict):target["selected"][k]=len(target[k])
+                        return True
+                return False
             while sum(len(m["content"]) for m in msg)>MAX_CONTEXT:
+                # Trim distant evidence and elective plans before the relevant
+                # established facts and latest state. Preserve the user's task.
                 if len(data["memory"])>2:data["memory"].pop()
                 elif len(data["episodes"])>1:data["episodes"].pop()
-                elif data["canon"]:data["canon"].pop()
-                elif any(data["world"].get(k) for k in ("arcs","events","relations","knowledge","characters")):
-                    for k in ("arcs","events","relations","knowledge","characters"):
-                        if data["world"].get(k):data["world"][k].pop();break
-                    if isinstance(data["world"].get("selected"),dict):data["world"]["selected"]={k:len(data["world"].get(k,[])) for k in ("arcs","events","relations","knowledge","characters")}
+                elif drop_group("world",("arcs","events","relations"),1):pass
+                elif drop_group("life",("developments","relations"),1):pass
+                elif len(data["canon"])>3:data["canon"].pop()
+                elif drop_group("world",("arcs","events","relations","knowledge","characters")):pass
+                elif drop_group("life",("developments","relations","hooks","states"),1):pass
                 elif data["episodes"]:data["episodes"].pop()
                 elif data["previous_tail"]:data["previous_tail"]=""
+                elif drop_group("life",("developments","relations","hooks","states")):pass
+                elif data["canon"]:data["canon"].pop()
                 else:raise ValueError("Слишком большой контекст; сократи задание")
                 msg[1]["content"]="Контекст только этого романа:\n"+json.dumps(data,ensure_ascii=False)
             review_calls=self._review_templates(mode,question or p["intent"],data,reviewer) if council else []
             now=time.monotonic();self.novel_previews={k:v for k,v in self.novel_previews.items() if now-v["time"]<600}
             if len(self.novel_previews)>=20:self.novel_previews.pop(next(iter(self.novel_previews)))
             token=secrets.token_urlsafe(24)
-            result={"id":token,"novel_id":novel_id,"part_id":id,"mode":mode,"model":self.model,"messages":msg,"revision":p["revision"],"novel_revision":n["revision"],"review_calls":review_calls,"scene_plan":plan,"call_count":1+len(review_calls),"context":{"episodes_selected":len(data["episodes"]),"episode_matches":data["episode_matches"],"world_selected":{k:len(data["world"].get(k,[])) for k in ("characters","relations","arcs","events","knowledge")},"lessons_selected":len(data["lessons"]),"canon_selected":len(data["canon"]),"canon_total":data["canon_total"],"memory_selected":len(data["memory"]),"accepted_before":ctx["accepted_before"],"draft_truncated":data["draft_truncated"]}}
+            result={"id":token,"novel_id":novel_id,"part_id":id,"mode":mode,"model":self.model,"messages":msg,"revision":p["revision"],"novel_revision":n["revision"],"review_calls":review_calls,"scene_plan":plan,"call_count":1+len(review_calls),"context":{"focus_terms":data["focus_terms"],"life_selected":{k:len(data["life"].get(k,[])) for k in ("states","hooks","developments","relations")},"episodes_selected":len(data["episodes"]),"episode_matches":data["episode_matches"],"world_selected":{k:len(data["world"].get(k,[])) for k in ("characters","relations","arcs","events","knowledge")},"lessons_selected":len(data["lessons"]),"canon_selected":len(data["canon"]),"canon_total":data["canon_total"],"memory_selected":len(data["memory"]),"accepted_before":ctx["accepted_before"],"draft_truncated":data["draft_truncated"]}}
             self.novel_previews[token]={"preview":json.loads(json.dumps(result)),"key":self.key,"time":now}
             return result
     def novel_generation(self,id):
@@ -340,8 +381,15 @@ class NovelMixin:
     def export_novel(self,id):
         with self.db() as c:
             n=self._novel(c,id);parts=c.execute("SELECT chapter,part,title,body FROM novel_parts WHERE novel_id=? AND status='accepted' ORDER BY chapter,part",(id,))
-            lines=["# "+n["title"],""];chapter=None
+            lines=["# "+n["title"],""];chapter=None;volume=None;volumes=self._volumes(c,id)
             for p in parts:
-                if chapter!=p["chapter"]:chapter=p["chapter"];lines.extend([f"## Глава {chapter}",""])
-                lines.extend([f"### {p['title']}","",p["body"],""])
+                if chapter!=p["chapter"]:
+                    chapter=p["chapter"]
+                    if volumes:
+                        current=next((v for v in volumes if v["start_chapter"]<=chapter<=v["end_chapter"]),None)
+                        current_id=current["id"] if current else 0
+                        if current_id!=volume:
+                            volume=current_id;lines.extend(["## "+("Том · "+current["title"] if current else "Без тома"),""])
+                    lines.extend([f"{'###' if volumes else '##'} Глава {chapter}",""])
+                lines.extend([f"{'####' if volumes else '###'} {p['title']}","",p["body"],""])
             return {"title":n["title"],"text":"\n".join(lines)}

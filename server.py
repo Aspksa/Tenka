@@ -14,6 +14,9 @@ from literary_council import LiteraryCouncilMixin
 from literary_evidence import LiteraryEvidenceMixin
 from story_world import StoryWorldMixin
 from scene_craft import SceneCraftMixin
+from novel_structure import NovelStructureMixin
+from story_life import StoryLifeMixin
+from story_candidates import StoryCandidatesMixin
 
 ROOT = Path(__file__).resolve().parent
 BASE = "https://foundation-models.api.cloud.ru/v1"
@@ -55,7 +58,7 @@ class Provider:
         if not isinstance(answer,str) or not answer.strip():raise ValueError("Пустой ответ модели")
         return answer
 
-class App(KnowledgeMixin,CourtMixin,ResearchMixin,CourtToolsMixin,NovelMixin,LiteraryCouncilMixin,LiteraryEvidenceMixin,StoryWorldMixin,SceneCraftMixin):
+class App(KnowledgeMixin,CourtMixin,ResearchMixin,CourtToolsMixin,NovelMixin,LiteraryCouncilMixin,LiteraryEvidenceMixin,StoryWorldMixin,SceneCraftMixin,NovelStructureMixin,StoryLifeMixin,StoryCandidatesMixin):
     def __init__(self, path, provider=None):
         self.path=Path(path);self.path.parent.mkdir(parents=True,exist_ok=True)
         self.provider=provider or Provider();self.key="";self.models=[];self.model="";self.lock=threading.RLock()
@@ -76,6 +79,9 @@ class App(KnowledgeMixin,CourtMixin,ResearchMixin,CourtToolsMixin,NovelMixin,Lit
             self.init_literary_council(c)
             self.init_literary_evidence(c)
             self.init_story_world(c)
+            self.init_novel_structure(c)
+            self.init_story_life(c)
+            self.init_story_candidates(c)
     @contextmanager
     def db(self):
         c=sqlite3.connect(self.path,timeout=10)
@@ -260,7 +266,7 @@ def handler(app):
             return self.headers.get("Host")==f"127.0.0.1:{self.server.server_port}"
         def do_GET(self):
             if not self.local():self.respond(403,{"error":"Недопустимый адрес"});return
-            paths={"/":("index.html","text/html; charset=utf-8"),"/style.css":("style.css","text/css; charset=utf-8"),"/app.js":("app.js","application/javascript; charset=utf-8"),"/atlas.js":("atlas.js","application/javascript; charset=utf-8"),"/novel.js":("novel.js","application/javascript; charset=utf-8"),"/novel.css":("novel.css","text/css; charset=utf-8"),"/story.js":("story.js","application/javascript; charset=utf-8"),"/story.css":("story.css","text/css; charset=utf-8")}
+            paths={"/":("index.html","text/html; charset=utf-8"),"/style.css":("style.css","text/css; charset=utf-8"),"/app.js":("app.js","application/javascript; charset=utf-8"),"/atlas.js":("atlas.js","application/javascript; charset=utf-8"),"/novel.js":("novel.js","application/javascript; charset=utf-8"),"/novel.css":("novel.css","text/css; charset=utf-8"),"/story.js":("story.js","application/javascript; charset=utf-8"),"/story.css":("story.css","text/css; charset=utf-8"),"/life.js":("life.js","application/javascript; charset=utf-8"),"/life.css":("life.css","text/css; charset=utf-8")}
             if self.path in paths:
                 name,kind=paths[self.path]
                 content=(ROOT/"web"/name).read_bytes()
@@ -284,7 +290,10 @@ def handler(app):
                 "/api/new-novel-part":app.new_novel_part,"/api/save-novel-part":app.save_novel_part,"/api/accept-novel-part":app.accept_novel_part,"/api/reopen-novel-part":app.reopen_novel_part,
                 "/api/novel-context":app.novel_context,"/api/novel-preview":app.novel_preview,"/api/novel-send":app.novel_send,"/api/novel-generation":app.novel_generation,"/api/apply-novel-generation":app.apply_novel_generation,"/api/export-novel":app.export_novel,"/api/plan-literary-review":app.plan_literary_review,"/api/save-literary-lesson":app.save_literary_lesson,"/api/delete-literary-lesson":app.delete_literary_lesson,
                 "/api/world-state":app.world_state,"/api/world-save":app.world_save,"/api/world-delete":app.world_delete,
-                "/api/scene-plan":app.scene_plan,"/api/scene-check":app.scene_check,"/api/editor-summary":app.editor_summary,"/api/generation-comparison":app.generation_comparison,"/api/save-edit-lesson":app.save_edit_lesson}
+                "/api/scene-plan":app.scene_plan,"/api/scene-check":app.scene_check,"/api/editor-summary":app.editor_summary,"/api/generation-comparison":app.generation_comparison,"/api/save-edit-lesson":app.save_edit_lesson,
+                "/api/list-volumes":app.list_volumes,"/api/save-volume":app.save_volume,"/api/delete-volume":app.delete_volume,
+                "/api/life-state":app.life_state,"/api/life-save":app.life_save,"/api/life-delete":app.life_delete,
+                "/api/story-extract":app.story_extract,"/api/story-candidates":app.story_candidates,"/api/story-candidate-apply":app.story_candidate_apply,"/api/story-candidate-dismiss":app.story_candidate_dismiss,"/api/chapter-plan":app.chapter_plan}
                 if self.path not in routes:self.respond(404,{"error":"Не найдено"});return
                 # Mutations affecting prepared local context serialize with send-time checks.
                 mutations={"/api/save-memory","/api/delete-memory","/api/save-lesson","/api/delete-lesson","/api/share-lesson","/api/revoke-shared","/api/adopt-shared","/api/unadopt-shared","/api/import-document","/api/delete-document","/api/save-recipe","/api/delete-recipe","/api/run-recipe"}

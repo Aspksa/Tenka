@@ -213,6 +213,7 @@ class StoryWorldMixin:
                     if source is None or (ch['source_chapter'],ch['source_part'])>(source['chapter'],source['part']):
                         raise ValueError('Персонаж ещё не появился в этот момент истории')
             if kind=='character' and old and old['part_id']!=part_id:
+                if hasattr(self,'_life_ref_exists') and self._life_ref_exists(c,novel_id,id):raise ValueError('Нельзя перенести появление: на героя ссылается история развития')
                 for r in rows:
                     if id in _references(r['record_type'],json.loads(r['data'])):
                         raise ValueError('Нельзя изменить момент появления персонажа, пока на него ссылаются записи')
@@ -241,6 +242,7 @@ class StoryWorldMixin:
             c.execute('BEGIN IMMEDIATE');self._world_novel(c,novel_id)
             rows=self._world_records(c,novel_id)
             if not any(r['id']==id and r['record_type']==kind for r in rows):raise ValueError('Запись не найдена в этом романе')
+            if kind=='character' and hasattr(self,'_life_ref_exists') and self._life_ref_exists(c,novel_id,id):raise ValueError('На героя ссылаются состояния и развитие')
             if kind=='character' and any(id in _references(r['record_type'],json.loads(r['data'])) for r in rows):
                 raise ValueError('На персонажа ссылаются связи, события или знания. Сначала измените эти записи.')
             c.execute('DELETE FROM story_world_records WHERE novel_id=? AND record_type=? AND id=?',(novel_id,kind,id))

@@ -29,6 +29,12 @@ def build_review_sources(data):
             if not label:label="Авторская карточка / план"
             useful={key:val for key,val in x.items() if key not in ("id","record_type","source","active")}
             add("W"+k+"_"+str(x.get("id","")),label,json.dumps(useful,ensure_ascii=False),480)
+    for k in ("states","hooks","developments","relations"):
+        for x in data.get("life",{}).get(k,[])[:3]:
+            source=x.get("source") or x.get("opening_source") or {}
+            label=source.get("label") if isinstance(source,dict) else str(source)
+            useful={key:val for key,val in x.items() if key not in ("id","record_type","source","active")}
+            add("L"+k+"_"+str(x.get("id","")),label or "Авторская установка / нить",json.dumps(useful,ensure_ascii=False),480)
     add("LAST","Конец предыдущей принятой части",data.get("previous_tail",""),1000)
     add("DRAFT","Выдержка текущего черновика",data.get("draft_excerpt",""),1800)
     out=[];used=0;seen=set()

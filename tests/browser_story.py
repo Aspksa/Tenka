@@ -32,7 +32,7 @@ with tempfile.TemporaryDirectory() as d:
             heroes=app.world_state(nid)['characters'];a,b=[h['id'] for h in heroes];expect(world.locator('.world-card')).to_have_count(2)
             tab('Связи');add('связь');form.get_by_label('От кого').select_option(str(a));form.get_by_label('К кому').select_option(str(b));form.get_by_label('Характер связи').fill('Доверие');form.get_by_label('Источник').select_option(str(pid));form.get_by_label('Как проявляется').fill('Встретились в саду.');save()
             expect(world.locator('[data-world-character]')).to_have_count(2);expect(world.locator('[data-world-relation].confirmed')).to_have_count(1);expect(world.locator('.world-card .canon')).to_contain_text('Принятая часть')
-            page.screenshot(path=str(Path(os.getenv('TENKA_SCREENSHOT_DIR',d))/'Tenka-1.2-world.png'),full_page=True)
+            page.screenshot(path=str(Path(os.getenv('TENKA_SCREENSHOT_DIR',d))/'Tenka-1.3-world.png'),full_page=True)
             # Same accepted source is not prior evidence for itself. Scope switches are explicit.
             page.locator('#novel-toc .novel-part').filter(has_text='Первый визит').click();expect(world.locator('.world-card .inactive')).to_contain_text('Позднее выбранной сцены')
             world.get_by_label('Момент истории').select_option('all');expect(world.locator('.world-card .canon')).to_have_count(1)
