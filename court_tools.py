@@ -135,7 +135,7 @@ class CourtToolsMixin:
                 run['step_count']=c.execute('SELECT COUNT(*) FROM court_steps WHERE run_id=?',(run['id'],)).fetchone()[0]
         return {'counts':counts,'step_counts':step_counts,'runs':rows}
 
-    def _published_lessons(self,with_text=False):
+    def _published_lessons(self,with_text=False,agent=None):
         # Exactly the same eligibility as the knowledge library. Project only
         # bounded active publications; never read drafts or revoked text.
         fields='s.id,s.agent,s.lesson_id,s.request_id,s.outcome,s.created'+(',s.text' if with_text else '')
@@ -143,9 +143,14 @@ class CourtToolsMixin:
            AND l.request_id=s.request_id AND l.outcome=s.outcome AND l.text=s.text
            JOIN requests r ON r.id=l.request_id AND r.agent=l.agent AND r.status='complete'
            WHERE s.revoked IS NULL'''
+        if agent is None:
+            # No implicit global read of published content; callers must be scoped.
+            raise ValueError('Укажите персонажа для библиотеки')
+        kernel(agent)
+        base+=' AND EXISTS(SELECT 1 FROM shared_lesson_scopes sc WHERE sc.share_id=s.id AND sc.agent=?)'
         with self.db() as c:
-            count=c.execute('SELECT COUNT(*)'+base).fetchone()[0]
-            rows=[dict(r) for r in c.execute('SELECT '+fields+base+' ORDER BY s.id DESC LIMIT ?',(_LIMIT,))]
+            count=c.execute('SELECT COUNT(*)'+base,(agent,)).fetchone()[0]
+            rows=[dict(r) for r in c.execute('SELECT '+fields+base+' ORDER BY s.id DESC LIMIT ?',(agent,_LIMIT))]
         return {'count':count,'items':rows}
 
     def _documents_metadata(self,agent):
@@ -246,7 +251,7 @@ class CourtToolsMixin:
         # never runs model content, reads a caller-supplied path, or calls network.
         handlers={'court_status':self._court_status_metadata,'chronicle':self._chronicle_metadata,
                   'growth':self._growth_metadata,'database_check':self._database_diagnostics,
-                  'shared_library':self._published_lessons,'own_documents':lambda:self._documents_metadata(agent)}
+                  'shared_library':lambda:self._published_lessons(False,agent),'own_documents':lambda:self._documents_metadata(agent)}
         results=[]
         for step in recipe['steps']:
             results.append({'step':step,'label':RECIPE_STEPS[step],'result':handlers[step]()})
@@ -270,10 +275,10 @@ class CourtToolsMixin:
             docs=self._documents_metadata(agent);growth=self.growth_summary(agent);data={'documents':docs,'stats_available':True};out['summary']=_summary(Документы=growth['documents'])
             out['items']=[_item(r['title'],f"{r['chars']} символов · {r['chunks']} фрагментов",'document',r['id']) for r in docs]
         elif agent=='mentor':
-            data={'growth':self._growth_metadata(),'library':self._published_lessons(True)};t=data['growth']['totals'];out['summary']=_summary(Подтверждено=t['confirmed'],Помогло=t['helped'],Неудачи=t['failed'],Опубликовано=data['library']['count'],Освоено=t['received'])
+            data={'growth':self._growth_metadata(),'library':self._published_lessons(True,agent)};t=data['growth']['totals'];out['summary']=_summary(Подтверждено=t['confirmed'],Помогло=t['helped'],Неудачи=t['failed'],Опубликовано=data['library']['count'],Освоено=t['received'])
             out['items']=[_item(_name(r['agent']),r['text'],'shared',r['id'],r['outcome']) for r in data['library']['items']]
         elif agent=='tester':
-            data=self._database_diagnostics();out['summary']=_summary(Статус=data['verdict'],Проверок=len(data['checks']))
+            data=self.court_diagnostics(refresh=True) if hasattr(self,'court_diagnostics') else self._database_diagnostics();out['summary']=_summary(Статус=data['verdict'],Проверок=len(data['checks']))
             out['items']=[_item(r['label'],f"{r['verdict']} · найдено: {r['count']}",'check',r['key'],r['status']) for r in data['checks']]
         elif agent=='chancellor':
             data=self._court_status_metadata();c=data['counts'];out['summary']=_summary(Выполняются=c['pending'],Завершены=c['complete'],Прерваны=c['unknown'])

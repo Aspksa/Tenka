@@ -56,3 +56,14 @@
 .court-quiet-actions select{width:auto;padding:5px 9px;font-size:12px}
 .court-fact-graph{display:block;width:100%;height:auto;max-height:460px;margin:12px 0}
 #map-court-reminder{position:fixed;right:24px;bottom:24px;z-index:11;padding:8px 13px;border:1px solid #816438;background:#221c15;border-radius:20px;color:#edc886}
+.chat-identity{min-width:0;display:grid;gap:2px}.chat-identity #persona-voice{font-size:11px;line-height:1.2;color:#b29b77}
+#chatview .persona-scene{border-left:2px solid #977144;padding:14px 0 14px 23px;background:linear-gradient(90deg,#211b1652,transparent 95%)}
+.persona-scene-label{font:11px/1.5 "Segoe UI",sans-serif;letter-spacing:1px;color:#c6a575;margin-bottom:12px}
+#chatview .persona-scene-body{font:17px/1.85 Georgia,"Times New Roman",serif;color:#f0e5d0}
+.court-dialogue{display:grid;gap:8px;margin:12px 0}
+.court-dialogue-node{padding:10px 12px;border-left:2px solid #79664d;background:#131217;border-radius:0 6px 6px 0}
+.court-dialogue-node[data-status=complete]{border-color:#b6a075}
+.court-dialogue-node b{color:#e0c18c}
+.court-dialogue-node .court-report{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;margin:8px 0}
+#court-transcripts-dialog{width:min(760px,calc(100% - 32px));max-height:85vh}
+.persona-message-lesson{border:0;margin:6px 0 0;padding:0;white-space:normal}.persona-message-lesson>summary{font:11px/1.5 "Segoe UI",sans-serif;color:#a49a8d}.persona-message-lesson .court-quiet-form{white-space:normal}

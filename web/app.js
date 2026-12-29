@@ -36,7 +36,7 @@ function drawState(){
 function drawHistory(rows){
  const h=$('history');const oldTop=h.scrollTop,nearEnd=h.scrollHeight-h.clientHeight-h.scrollTop<80;h.replaceChildren();
  if(!rows.length){const w=el('div','welcome');w.append(el('span','',agent==='empress'?'♛':'◇'),el('div','','Начни разговор с '+current().name));h.append(w)}
- for(const r of rows){const a=el('div','message '+r.role);a.append(el('b','',r.role==='user'?'Ты':current().name),el('div','',r.text));h.append(a)}h.scrollTop=nearEnd?h.scrollHeight:oldTop;
+ for(const r of rows){const a=el('div','message '+r.role);a.append(el('b','',r.role==='user'?'Ты':current().name));if(r.role==='assistant'&&r.mode==='scene'){a.classList.add('persona-scene');a.append(el('div','persona-scene-label','Художественная сцена · в образе'),el('div','persona-scene-body',r.text))}else a.append(el('div','',r.text));if(r.role==='assistant'&&r.request_id&&r.mode&&window.attachPersonaLesson)window.attachPersonaLesson(a,r,agent);h.append(a)}h.scrollTop=nearEnd?h.scrollHeight:oldTop;
 }
 function drawMemory(rows){
  const m=$('memlist');m.replaceChildren();if(!rows.length)m.append(el('p','empty','Память пока пуста.'));
@@ -46,7 +46,7 @@ function clearEdit(){editId=null;$('memtext').value='';$('memsave').textContent=
 async function switchAgent(id){
  if(!state)return;const seq=++generation;++historyEpoch;
  saveChatDraft();agent=id;draftReady=true;$('open-novel-chat').hidden=id!=='writer';$('courtmodewrap').hidden=id!=='empress';if(id!=='empress')$('courtmode').checked=false;$('question').value=drafts[id]||'';clearEdit();drawState();$('name').textContent=current().name;$('hallrole').textContent=current().title;$('desc').textContent=current().description;$('memdesc').textContent='Личная память · '+current().name;$('question').placeholder='Напиши: '+current().name+'…';$('status').textContent='Локальный чат';$('history').replaceChildren();$('memlist').replaceChildren();
- updateRunUI();try{const [h,m]=await Promise.all([api('history',{agent:id}),api('memory',{agent:id})]);if(seq!==generation)return;drawHistory(h);drawMemory(m)}catch(e){if(seq===generation)$('status').textContent=e.message}
+ updateRunUI();if(window.refreshPersonaChat)window.refreshPersonaChat(id,seq);try{const [h,m]=await Promise.all([api('history',{agent:id}),api('memory',{agent:id})]);if(seq!==generation)return;drawHistory(h);drawMemory(m)}catch(e){if(seq===generation)$('status').textContent=e.message}
 }
 $('cancelmem').onclick=clearEdit;
 $('memform').onsubmit=async e=>{e.preventDefault();const a=agent;try{const out=await api('save-memory',{agent:a,text:$('memtext').value,id:editId});if(a===agent){clearEdit();drawMemory(out);window.dispatchEvent(new Event("atlas-update"))}}catch(e){$('status').textContent=e.message}};
@@ -55,10 +55,20 @@ document.querySelectorAll('[data-close]').forEach(x=>x.onclick=()=>$(x.dataset.c
 $('connect').onclick=async()=>{const b=$('connect');b.disabled=true;$('settingsstatus').textContent='Загружаю каталог…';try{state=await api('connect',{key:$('key').value});$('key').value='';drawState();$('settingsstatus').textContent='Каталог получен: '+state.models.length+' моделей'}catch(e){$('settingsstatus').textContent=e.message}finally{b.disabled=false}};
 $('disconnect').onclick=async()=>{try{state=await api('disconnect');drawState();$('settingsstatus').textContent='Ключ удалён из памяти'}catch(e){$('settingsstatus').textContent=e.message}};
 $('model').onchange=async()=>{try{if(!$('model').value){drawState();return}state=await api('select',{model:$('model').value});drawState()}catch(e){$('settingsstatus').textContent=e.message}};
-async function prepare(){
+async function prepare(options={}){
  if(!canSend()||!$('question').value.trim())return;
+ // Explicit character corrections are local and source-linked, never an implicit model call.
+ if(!options.forceModel&&/^\s*урок\s+(характера|сцены)\s*:/iu.test($('question').value)){try{
+   const a=agent,txt=$('question').value,r=await api('persona-lesson-candidate',{agent:a,text:txt});
+   if(!r)throw Error('Напиши поправку после двоеточия к завершённому ответу.');
+   if(confirm('Сохранить урок только для '+toolName(a)+'?\n'+r.text)){
+     await api('persona-lesson-save',{agent:a,request_id:r.request_id,kind:r.kind,text:r.text});
+     if(agent===a&&$('question').value===txt){$('question').value='';saveChatDraft();$('status').textContent='Урок характера сохранён локально'}
+     window.dispatchEvent(new Event('atlas-update'))
+   }
+ }catch(e){$('status').textContent=e.message}return}
  // Explicit preference becomes a scoped owner record only after confirmation.
- if(/^\s*(предпочитаю|запомни\s+предпочтение|мне\s+нравится)\s*:/iu.test($('question').value)){try{
+ if(!options.forceModel&&/^\s*(предпочитаю|запомни\s+предпочтение|мне\s+нравится)\s*:/iu.test($('question').value)){try{
    const a=agent,txt=$('question').value,r=await api('user-preference-candidate',{agent:a,text:txt});
    if(!r)throw Error('После двоеточия напиши предпочтение.');
    if(confirm('Сохранить локальное предпочтение для '+toolName(a)+'?\n'+r.text)){
@@ -68,7 +78,7 @@ async function prepare(){
    }
  }catch(e){$('status').textContent=e.message}return}
  // Explicit feedback can become a local lesson rather than consuming another model call.
- if(/^\s*(не помогло|помогло)\s*:/iu.test($('question').value)){try{
+ if(!options.forceModel&&/^\s*(не помогло|помогло)\s*:/iu.test($('question').value)){try{
    const a=agent,txt=$('question').value,r=await api('feedback-candidate',{agent:a,text:txt});
    if(!r)throw Error('После двоеточия напиши конкретный урок.');
    if(confirm('Сохранить локальный урок по запросу «'+r.question.slice(0,180)+'»?\n'+r.text)){
@@ -83,19 +93,19 @@ async function prepare(){
 async function refreshPreview(){
  const epoch=++previewEpoch;prepared=null;$('confirm').disabled=true;$('previewstatus').textContent='Готовлю точный контекст…';$('previewtext').textContent='';
  try{const isCourt=agent==='empress'&&$('courtmode').checked;for(const id of ['includehistory','includememory','includelessons'])$(id).closest('label').hidden=isCourt;
- $('owncheck').hidden=!isCourt;$('profilecheck').hidden=!isCourt;$('parallel-check').hidden=!isCourt;$('court-preview-plan').hidden=true;
+ $('court-suggestion').hidden=true;$('court-suggestion-result').textContent='';if(!isCourt&&agent==='empress'&&window.refreshCourtSuggestion)window.refreshCourtSuggestion($('question').value,epoch);$('persona-preview-settings').hidden=isCourt;$('persona-mode-note').textContent='';$('owncheck').hidden=!isCourt;$('profilecheck').hidden=!isCourt;$('parallel-check').hidden=!isCourt;$('verify-check').hidden=!isCourt;$('court-preview-plan').hidden=true;
  $('knowledgecheck').lastChild.textContent=isCourt?' Включить только общий подтверждённый опыт':' Найти подходящие локальные знания';
- const p=isCourt?await api('court-preview',{question:$('question').value,include_shared:$('includeknowledge').checked,include_own:$('includeown').checked,include_profile:$('includeprofile').checked,execution:$('court-dispatch-mode').value}):await api('preview',{agent,question:$('question').value,include_history:$('includehistory').checked,include_memory:$('includememory').checked,include_lessons:$('includelessons').checked,include_knowledge:$('includeknowledge').checked});if(epoch!==previewEpoch)return;prepared={...p,isCourt};$('previewmodel').textContent=isCourt?'Совет двора · '+p.model+' · вызовов: '+p.call_count:current().name+' · '+p.model;
- if(isCourt&&window.renderCourtPreview)window.renderCourtPreview(p);
+ const p=isCourt?await api('court-preview',{question:$('question').value,include_shared:$('includeknowledge').checked,include_own:$('includeown').checked,include_profile:$('includeprofile').checked,execution:$('court-dispatch-mode').value,verify:$('court-verify').checked}):await api('preview',{agent,question:$('question').value,include_history:$('includehistory').checked,include_memory:$('includememory').checked,include_lessons:$('includelessons').checked,include_knowledge:$('includeknowledge').checked,mode:$('persona-mode').value,include_persona:$('include-persona').checked});if(epoch!==previewEpoch)return;prepared={...p,isCourt};$('previewmodel').textContent=isCourt?'Совет двора · '+p.model+' · вызовов: '+p.call_count:current().name+' · '+p.model;
+ if(isCourt&&window.renderCourtPreview)window.renderCourtPreview(p);else $('persona-mode-note').textContent=(p.mode==='scene'?'Художественная сцена · вымышленное действие.':'Обычный разговор.')+(p.mode_reason?' '+p.mode_reason:'');
  $('previewtext').textContent=isCourt?p.calls.map(c=>c.name+'\n'+c.messages.map(m=>m.role.toUpperCase()+':\n'+m.content).join('\n\n')).join('\n\n──────────\n\n')+'\n\n'+(p.synthesis_note||''):p.messages.map(m=>m.role.toUpperCase()+':\n'+m.content).join('\n\n');$('confirm').disabled=false;$('previewstatus').textContent=''}catch(e){if(epoch===previewEpoch)$('previewstatus').textContent=e.message}
 }
 $('prepare').onclick=prepare;$('includehistory').onchange=$('includememory').onchange=$('includelessons').onchange=$('includeknowledge').onchange=$('includeown').onchange=$('includeprofile').onchange=refreshPreview;
-$('court-dispatch-mode').onchange=refreshPreview;
+$('court-verify').onchange=$('court-dispatch-mode').onchange=$('persona-mode').onchange=$('include-persona').onchange=refreshPreview;
 $('question').onkeydown=e=>{if(e.ctrlKey&&e.key==='Enter'){e.preventDefault();prepare()}};
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 async function monitor(p){
  try{
- let r;for(let i=0;i<(p.isCourt?600:200);i++){r=p.isCourt?await api('court-status',{id:p.id}):await api('request',{agent:p.agent,id:p.id});if(p.isCourt){p.progress=(r.steps||[]).filter(s=>s.status==='complete').length+'/'+(r.steps||[]).length;window.dispatchEvent(new Event('atlas-update'));}if(r.status!=='pending')break;await wait(600)}
+ let r;for(let i=0;i<(p.isCourt?600:200);i++){r=p.isCourt?await api('court-status',{id:p.id}):await api('request',{agent:p.agent,id:p.id});if(p.isCourt){if(window.updateCouncilDialogue)window.updateCouncilDialogue(r);p.progress=(r.steps||[]).filter(s=>s.status==='complete').length+'/'+(r.steps||[]).length;window.dispatchEvent(new Event('atlas-update'));}if(r.status!=='pending')break;await wait(600)}
  if(r.status==='pending'){throw Error('Запрос всё ещё выполняется. Обнови страницу для проверки.')}
  activeRuns.delete(p.id);saveRuns();
  if(r.status==='complete'){
@@ -109,7 +119,7 @@ async function monitor(p){
 }
 $('confirm').onclick=async()=>{if(!prepared||!canSend(prepared.isCourt))return;const p={id:prepared.id,agent:prepared.agent,question:prepared.isCourt?prepared.question:prepared.messages.at(-1).content,isCourt:prepared.isCourt};prepared=null;activeRuns.set(p.id,p);saveRuns();$('confirm').disabled=true;updateRunUI();$('previewdialog').close();
  try{if(p.isCourt)await api('court-send',{id:p.id});else await api('send',{agent:p.agent,id:p.id});if(agent===p.agent&&$('question').value.trim()===p.question){$('question').value='';saveChatDraft()}window.dispatchEvent(new Event('atlas-update'))}catch(e){$('status').textContent=e.message+' Запрос не повторён.'}await monitor(p)};
-$('active-council').onclick=()=>{const p=[...activeRuns.values()].filter(r=>r.isCourt);if(!p.length)return;const d=$('active-council-dialog'),body=$('active-council-list');body.replaceChildren();for(const r of p){const row=el('article','toolentry');row.append(el('strong','',r.question),el('p','muted',r.progress||'Ожидает результата'));const b=el('button','outline','Остановить неотправленные этапы');b.onclick=async()=>{if(!confirm('Уже отправленные вызовы не отменяются. Остановить остальные этапы?'))return;b.disabled=true;try{await api('court-cancel',{id:r.id});b.textContent='Запрошена остановка'}catch(e){b.disabled=false;row.append(el('p','muted',e.message))}};row.append(b);body.append(row)}d.showModal()};
+$('active-council').onclick=()=>{const p=[...activeRuns.values()].filter(r=>r.isCourt);if(!p.length)return;const d=$('active-council-dialog'),body=$('active-council-list');body.replaceChildren();for(const r of p){const row=el('article','toolentry');row.append(el('strong','',r.question),el('p','muted',r.progress||'Ожидает результата'));const b=el('button','outline','Остановить неотправленные этапы');b.onclick=async()=>{if(!confirm('Уже отправленные вызовы не отменяются. Остановить остальные этапы?'))return;b.disabled=true;try{await api('court-cancel',{id:r.id});b.textContent='Запрошена остановка'}catch(e){b.disabled=false;row.append(el('p','muted',e.message))}};row.append(b);if(window.appendCouncilDialogue)window.appendCouncilDialogue(row,r.id);body.append(row)}d.showModal()};
 async function init(){try{readRuns();state=await api('state');await switchAgent('empress');for(const p of activeRuns.values()){p.uncertain=false;monitor(p)}}catch(e){$('status').textContent=e.message}}
 init();
 
@@ -160,7 +170,7 @@ async function showTool(tab){
    c.append(toolButton('Обновить рабочее ядро',()=>showTool('role')));
   }else if(tab==='knowledge'){
    const q=toolField('Что найти в памяти?',800),list=el('div','toolresults');
-   c.append(toolText('Поиск выполняется локально в личной памяти, документах и общем подтверждённом опыте.'),q,toolButton('Найти',async()=>{try{const r=await api('retrieve-knowledge',{agent:a,question:q.value});if(valid())renderToolRows(list,r.results,'Совпадений нет.',x=>toolEntry(({memory:'Личная память',lesson:'Личный урок',lessons:'Личный урок',shared:'Общий опыт',document:'Документ',documents:'Документ'})[x.source]||x.source+' · '+toolName(x.agent),x.text))}catch(e){if(valid())reportError(e)}}),list)
+   c.append(toolText('Поиск выполняется локально в личной памяти, документах и общем подтверждённом опыте.'),q,toolButton('Найти',async()=>{try{const r=await api('retrieve-knowledge',{agent:a,question:q.value});if(valid())renderToolRows(list,r.results,'Совпадений нет.',x=>{const row=toolEntry(({memory:'Личная память',lesson:'Личный урок',lessons:'Личный урок',shared:'Общий опыт',document:'Документ',documents:'Документ'})[x.source]||x.source+' · '+toolName(x.agent),x.text);if(x.match)row.append(toolText((window.courtMatchLabel?window.courtMatchLabel(x.match):'Совпадение')+' · '+(x.source_id||''),'court-meta'));return row})}catch(e){if(valid())reportError(e)}}),list);if(window.renderKnowledgeGap)window.renderKnowledgeGap(a,c,q,valid)
   }else if(tab==='documents'){
    const title=toolField('Название документа',200),body=toolField('Текст документа',24000,true),file=el('input');file.type='file';file.accept='.txt,.md,text/plain,text/markdown';file.setAttribute('aria-label','Выбрать локальный текстовый файл');
    file.onchange=async()=>{try{const f=file.files[0];if(!f)return;if(f.size>150000)throw Error('Файл слишком большой');const txt=await f.text();if(txt.length>24000)throw Error('Не более 24 000 символов');title.value=f.name;body.value=txt}catch(e){reportError(e)}};
@@ -168,7 +178,7 @@ async function showTool(tab){
    const rows=await api('list-documents',{agent:a});if(!valid())return;const list=el('div','toolresults');c.append(list);renderToolRows(list,rows,'Документов пока нет.',x=>{const b=toolEntry(x.title,'Локальный документ');b.append(toolButton('Удалить',async()=>{if(!confirm('Удалить этот документ?'))return;try{await api('delete-document',{agent:a,id:x.id});if(valid()){window.dispatchEvent(new Event('atlas-update'));showTool(tab)}}catch(e){reportError(e)}}));return b});
   }else if(tab==='shared'){
    c.append(toolText('Только опыт, которым ты явно разрешил поделиться. Исправление или отмена исходного урока отзывает его из общей библиотеки.'));
-   const rows=await api('shared-library');if(!valid())return;const list=el('div','toolresults');c.append(list);renderToolRows(list,rows,'Общих уроков пока нет. Открой ветвь развития и поделись подтверждённым уроком.',x=>{const b=toolEntry(toolName(x.agent)+' · '+(x.outcome==='helped'?'Помогло':'Не помогло'),x.text);if(x.agent!==a){b.append(toolButton('Принять в навыки',async()=>{try{await api('adopt-shared',{agent:a,id:x.id});if(valid()){$('toolstatus').textContent='Навык принят';window.dispatchEvent(new Event('atlas-update'))}}catch(e){reportError(e)}}),toolButton('Отменить навык',async()=>{try{await api('unadopt-shared',{agent:a,id:x.id});if(valid()){$('toolstatus').textContent='Навык отменён';window.dispatchEvent(new Event('atlas-update'))}}catch(e){reportError(e)}}))}b.append(toolButton('Отозвать',async()=>{if(!confirm('Убрать урок из общей библиотеки?'))return;try{await api('revoke-shared',{id:x.id});if(valid()){window.dispatchEvent(new Event('atlas-update'));showTool(tab)}}catch(e){reportError(e)}}));return b});
+   const rows=await api('shared-library',{agent:a});if(!valid())return;const list=el('div','toolresults');c.append(list);renderToolRows(list,rows,'Общих уроков пока нет. Открой ветвь развития и поделись подтверждённым уроком.',x=>{const b=toolEntry(toolName(x.agent)+' · '+(x.outcome==='helped'?'Помогло':'Не помогло'),x.text);if(x.agents)b.append(toolText('Доступ: '+x.agents.map(toolName).join(', '),'court-meta'));if(x.agent!==a){b.append(toolButton('Принять в навыки',async()=>{try{await api('adopt-shared',{agent:a,id:x.id});if(valid()){$('toolstatus').textContent='Навык принят';window.dispatchEvent(new Event('atlas-update'))}}catch(e){reportError(e)}}),toolButton('Отменить навык',async()=>{try{await api('unadopt-shared',{agent:a,id:x.id});if(valid()){$('toolstatus').textContent='Навык отменён';window.dispatchEvent(new Event('atlas-update'))}}catch(e){reportError(e)}}))}b.append(toolButton('Отозвать',async()=>{if(!confirm('Убрать урок из общей библиотеки?'))return;try{await api('revoke-shared',{id:x.id});if(valid()){window.dispatchEvent(new Event('atlas-update'));showTool(tab)}}catch(e){reportError(e)}}));return b});
   }else if(tab==='growth'){
    const x=await api('growth-summary',{agent:a});if(!valid())return;
    c.append(toolText('Только подтверждённые результаты, без вымышленных уровней и накопления опыта за сообщения.'));
@@ -182,7 +192,7 @@ async function showTool(tab){
   }else if(tab==='guard'){
    const r=await api('guard-report');if(!valid())return;
    c.append(toolText(r.note),toolEntry('Cloud.ru',r.connected?'Подключён · '+(r.model||'модель не выбрана'):'Отключён'),toolEntry('Запросы',r.pending+' выполняются · '+r.unknown+' с неизвестным результатом'));
-   for(const rule of r.rules)c.append(toolEntry('✓ Правило защиты',rule))
+   for(const rule of r.rules)c.append(toolEntry('✓ Правило защиты',rule));if(window.renderPermissionControls)await window.renderPermissionControls(c,valid)
   }
  }catch(e){if(valid())reportError(e)}
 }

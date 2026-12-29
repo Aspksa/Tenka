@@ -421,7 +421,7 @@ function inspect(){
   for(const r of a.lessons)entry(r.outcome==='helped'?'Удачный подход':'Неудачный подход',short(r.text,90),button('Показать',()=>openRecord(a.id+':lessons:'+r.id)));branchToggle();
  }else if(n.kind==='lesson-record'){
   entry(n.record.outcome==='helped'?'Помогло':'Не помогло',n.record.text);
-  if(['helped','failed'].includes(n.record.outcome))body.append(button('Поделиться с двором',async()=>{if(!confirm('Передать именно этот подтверждённый урок всем придворным?'))return;try{await api('share-lesson',{agent:a.id,id:n.record.id});entry('Опыт передан','Урок доступен в общей библиотеке.');window.dispatchEvent(new Event('atlas-update'))}catch(e){entry('Ошибка',e.message)}}));
+  if(['helped','failed'].includes(n.record.outcome))body.append(button('Поделиться с двором',async()=>{try{if(!window.shareScopedLesson)throw Error('Выбор получателей недоступен');if(!await window.shareScopedLesson(a.id,n.record.id))return;entry('Опыт передан','Урок доступен только выбранным придворным.');window.dispatchEvent(new Event('atlas-update'))}catch(e){entry('Ошибка',e.message)}}));
   body.append(button('Отменить урок',async()=>{if(!confirm('Отменить сохранённый урок?'))return;try{atlas=await api('delete-lesson',{agent:a.id,id:n.record.id});signature='';selected=a.id+':lessons';renderAtlas()}catch(e){entry('Ошибка',e.message)}}))
  }else if(n.kind==='work'){
   if(!a.requests.length)entry('Пока нет поручений','Запросы к модели появятся здесь после отправки.');

@@ -58,12 +58,59 @@ def _score(query, candidate):
     return round((4 * exact + 2 * relaxed) / len(query), 4) if query else 0
 
 
+# Small auditable lexical associations. This is not embeddings, semantic proof,
+# translation or a claim that two words are interchangeable in every context.
+_SYNONYM_GROUPS = (
+ 'машина машин автомобиль автомобил авто', 'ремонт починка починить исправление',
+ 'ошибка сбой неисправность дефект баг', 'задача задание поручение',
+ 'документ файл документирование', 'врач доктор медик', 'лекарство медикамент препарат',
+ 'быстрый скорость ускорение', 'медленный медленно задержка торможение',
+ 'проверка тест испытание тестирование', 'надёжность надежность устойчивость',
+ 'настройка конфигурация параметр', 'поиск нахождение обнаружение',
+ 'расчёт расчет вычисление', 'стоимость цена расценка', 'деньги финансы средства',
+ 'зарплата жалованье оклад', 'гсм топливо горючее', 'бензин бензиновый',
+ 'дизель солярка дизтопливо', 'расход потребление трата', 'путь маршрут дорога',
+ 'график расписание планирование', 'письмо сообщение уведомление',
+ 'безопасность защита конфиденциальность', 'память воспоминание запоминание',
+ 'книга роман рукопись', 'герой персонаж действующее-лицо', 'сцена эпизод фрагмент',
+ 'навык умение способность', 'обучение развитие практика', 'результат итог исход',
+ 'отзыв обратная-связь оценка', 'совет рекомендация подсказка',
+ 'сведения информация знание', 'помощь поддержка содействие',
+)
+_SYNONYMS={}
+for _group in _SYNONYM_GROUPS:
+    _forms={_stem(w) for w in _words(_group)}
+    for _form in _forms:_SYNONYMS.setdefault(_form,set()).update(_forms-{_form})
+
+
+def local_rag_match(query, candidate):
+    """Explainable local retrieval; exact terms outrank morphology/synonyms.
+
+    No external embeddings/model. Approximate lexical associations are only
+    search hints, never evidence of identical meaning or facts.
+    """
+    words=set(_words(query)) if isinstance(query,str) else set(query)
+    words=set(sorted(words)[:100]);candidates=set(_words(candidate));stems={_stem(w) for w in candidates}
+    exact=[];morph=[];syn=[];unmatched=[]
+    for w in sorted(words):
+        if w in candidates:exact.append(w)
+        elif _stem(w) in stems:morph.append(w)
+        elif _SYNONYMS.get(_stem(w),set()) & stems:syn.append(w)
+        else:unmatched.append(w)
+    tier=3 if exact else 2 if morph else 1 if syn else 0
+    score=round((4*len(exact)+2*len(morph)+len(syn))/len(words),4) if words else 0.0
+    return {'kind':('exact' if tier==3 and not morph and not syn else 'mixed' if tier==3 else 'morphology' if tier==2 and not syn else 'morphology+synonym' if tier==2 else 'synonym' if tier==1 else 'none'),
+            'tier':tier,'score':score,'exact':len(exact),'morphology':len(morph),'synonyms':len(syn),
+            'matched_terms':exact+morph+syn,'unmatched_terms':unmatched,'approximate':bool(syn)}
+
+
 _ACTIVE = ''' FROM shared_lessons s
 JOIN lessons l ON l.id=s.lesson_id AND l.agent=s.agent
  AND l.request_id=s.request_id AND l.outcome=s.outcome AND l.text=s.text
 JOIN requests r ON r.id=l.request_id AND r.agent=l.agent AND r.status='complete'
 WHERE s.revoked IS NULL'''
 _SHARE_FIELDS = 's.id,s.agent,s.lesson_id,s.request_id,s.outcome,s.text,s.created'
+_SCOPE_SQL = ' AND EXISTS(SELECT 1 FROM shared_lesson_scopes sc WHERE sc.share_id=s.id AND sc.agent=?)'
 
 
 class KnowledgeMixin:
@@ -78,6 +125,12 @@ class KnowledgeMixin:
         );
         CREATE UNIQUE INDEX IF NOT EXISTS shared_live_lesson
             ON shared_lessons(lesson_id) WHERE revoked IS NULL;
+        CREATE TABLE IF NOT EXISTS shared_lesson_scopes(
+            share_id INTEGER NOT NULL REFERENCES shared_lessons(id),agent TEXT NOT NULL,
+            PRIMARY KEY(share_id,agent)
+        );
+        CREATE TABLE IF NOT EXISTS shared_scope_migration(id INTEGER PRIMARY KEY CHECK(id=1));
+        CREATE INDEX IF NOT EXISTS shared_lesson_scope_agent ON shared_lesson_scopes(agent,share_id);
         CREATE TABLE IF NOT EXISTS adopted_lessons(
             agent TEXT NOT NULL,share_id INTEGER NOT NULL,created INTEGER NOT NULL,
             PRIMARY KEY(agent,share_id)
@@ -119,26 +172,44 @@ class KnowledgeMixin:
         BEGIN DELETE FROM knowledge_chunks WHERE document_id=OLD.id; END;
         ''')
 
-    def shared_library(self):
-        """Explicitly approved, still-current shared lessons only."""
-        with self.db() as c:
-            return [dict(row) for row in c.execute('SELECT '+_SHARE_FIELDS+_ACTIVE+' ORDER BY s.id DESC')]
+        # Previous releases explicitly published lessons to the whole court.
+        # Preserve that scope once; never silently broaden later scoped shares.
+        if not c.execute('SELECT 1 FROM shared_scope_migration WHERE id=1').fetchone():
+            ids=[r[0] for r in c.execute('SELECT id FROM shared_lessons')]
+            c.executemany('INSERT OR IGNORE INTO shared_lesson_scopes(share_id,agent) VALUES(?,?)',((id,agent) for id in ids for agent in KERNELS))
+            c.execute('INSERT INTO shared_scope_migration(id) VALUES(1)')
 
-    def share_lesson(self, agent, id):
-        kernel(agent); _id(id)
+    def _shared_scope(self,c,share_id):
+        return [r[0] for r in c.execute('SELECT agent FROM shared_lesson_scopes WHERE share_id=? ORDER BY agent',(share_id,))]
+
+    def shared_library(self,agent=None):
+        """Owner overview or one agent's explicitly scoped active publications."""
+        if agent is not None:kernel(agent)
         with self.db() as c:
-            # Write reservation prevents racing an edit with explicit publication.
+            clause=_SCOPE_SQL if agent is not None else ''
+            return [{**dict(row),'agents':self._shared_scope(c,row['id'])} for row in c.execute('SELECT '+_SHARE_FIELDS+_ACTIVE+clause+' ORDER BY s.id DESC',(agent,) if agent is not None else ())]
+
+    def share_lesson(self,agent,id,agents=None):
+        kernel(agent);_id(id)
+        if agents is not None:
+            if not isinstance(agents,list) or not agents or len(agents)>len(KERNELS) or any(not isinstance(a,str) or a not in KERNELS for a in agents) or len(set(agents))!=len(agents):
+                raise ValueError('Явно выберите получателей урока')
+            scope=sorted(set(agents)|{agent})
+        else:scope=None
+        with self.lock,self.db() as c:
             c.execute('BEGIN IMMEDIATE')
-            lesson = c.execute('''SELECT l.* FROM lessons l JOIN requests r ON r.id=l.request_id
-                    AND r.agent=l.agent AND r.status='complete' WHERE l.agent=? AND l.id=?''',(agent,id)).fetchone()
-            if lesson is None:
-                raise ValueError('Нужен подтверждённый урок завершённой задачи этого персонажа')
-            live = c.execute('SELECT 1'+_ACTIVE+' AND s.lesson_id=?',(id,)).fetchone()
-            if not live:
-                # Defensive migration guard if an old database contained an invalid live row.
+            lesson=c.execute("""SELECT l.* FROM lessons l JOIN requests r ON r.id=l.request_id
+                    AND r.agent=l.agent AND r.status='complete' WHERE l.agent=? AND l.id=?""",(agent,id)).fetchone()
+            if lesson is None:raise ValueError('Нужен подтверждённый урок завершённой задачи этого персонажа')
+            live=c.execute('SELECT s.id'+_ACTIVE+' AND s.lesson_id=?',(id,)).fetchone()
+            # Old no-scope UI meant explicit whole-court publication. Repeating
+            # that old call never expands an existing narrower scope silently.
+            if scope is None:scope=self._shared_scope(c,live['id']) if live else sorted(KERNELS)
+            if not live or self._shared_scope(c,live['id'])!=scope:
                 c.execute('UPDATE shared_lessons SET revoked=? WHERE lesson_id=? AND revoked IS NULL',(int(time.time()),id))
-                c.execute('INSERT INTO shared_lessons(agent,lesson_id,request_id,outcome,text,created) VALUES(?,?,?,?,?,?)',
-                          (agent,id,lesson['request_id'],lesson['outcome'],lesson['text'],int(time.time())))
+                share=c.execute('INSERT INTO shared_lessons(agent,lesson_id,request_id,outcome,text,created) VALUES(?,?,?,?,?,?)',
+                          (agent,id,lesson['request_id'],lesson['outcome'],lesson['text'],int(time.time()))).lastrowid
+                c.executemany('INSERT INTO shared_lesson_scopes(share_id,agent) VALUES(?,?)',((share,a) for a in scope))
         return self.shared_library()
 
     def revoke_shared(self, id):
@@ -153,7 +224,7 @@ class KnowledgeMixin:
         kernel(agent); _id(id)
         with self.db() as c:
             c.execute('BEGIN IMMEDIATE')
-            shared = c.execute('SELECT s.agent'+_ACTIVE+' AND s.id=?',(id,)).fetchone()
+            shared = c.execute('SELECT s.agent'+_ACTIVE+' AND s.id=?'+_SCOPE_SQL,(id,agent)).fetchone()
             if shared is None or shared['agent']==agent:
                 raise ValueError('Выберите действующий урок другого персонажа')
             c.execute('INSERT OR IGNORE INTO adopted_lessons(agent,share_id,created) VALUES(?,?,?)',(agent,id,int(time.time())))
@@ -217,27 +288,28 @@ class KnowledgeMixin:
                     ('memory',c.execute('SELECT id AS source_id,agent,text FROM memory WHERE agent=?',(agent,))),
                     ('lessons',c.execute('''SELECT l.id AS source_id,l.agent,l.text,l.outcome,l.request_id FROM lessons l
                         JOIN requests r ON r.id=l.request_id AND r.agent=l.agent AND r.status='complete' WHERE l.agent=?''',(agent,))),
-                    ('shared',c.execute('SELECT s.id AS source_id,s.agent,s.text,s.outcome,s.request_id,s.lesson_id'+_ACTIVE+' AND s.agent<>?',(agent,))),
+                    ('shared',c.execute('SELECT s.id AS source_id,s.agent,s.text,s.outcome,s.request_id,s.lesson_id'+_ACTIVE+' AND s.agent<>?'+_SCOPE_SQL,(agent,agent))),
                     ('documents',c.execute('''SELECT k.id AS source_id,d.agent,k.text,d.title,d.id AS document_id,k.ordinal
                         FROM knowledge_chunks k JOIN knowledge_documents d ON d.id=k.document_id WHERE d.agent=?''',(agent,)))
                 ]
                 for source,cursor in sources:
                     for row in cursor:
                         record=dict(row)
-                        score=_score(query,record['text']+' '+record.get('title',''))
-                        if not score: continue
+                        match=local_rag_match(query,record['text']+' '+record.get('title',''))
+                        if not match['score']: continue
                         counts[source]+=1
                         seq+=1
-                        record.update(source=source,score=score)
-                        item=(score,record['source_id'],seq,record)
+                        record.update(source=source,score=match['score'],match=match)
+                        if source=='shared':record['agents']=self._shared_scope(c,record['source_id'])
+                        item=(match['tier'],match['score'],record['source_id'],seq,record)
                         if len(best)<_MAX_RESULTS: heapq.heappush(best,item)
-                        elif item[:3]>best[0][:3]: heapq.heapreplace(best,item)
+                        elif item[:4]>best[0][:4]: heapq.heapreplace(best,item)
         results=[]; used=0
-        for _,_,_,record in sorted(best,reverse=True):
+        for _,_,_,_,record in sorted(best,reverse=True):
             length=len(record['text'])+len(record.get('title',''))
             if used+length>_MAX_CONTEXT: continue
             used+=length; results.append(record)
-        return {'agent':agent,'question':question,'results':results,'counts':dict(counts)}
+        return {'agent':agent,'question':question,'results':results,'counts':dict(counts),'notice':'Локальный поиск: точные слова, словоформы и ограниченный словарь синонимов. Синонимы — приблизительные совпадения, не доказанная семантическая связь; модель и внешние сервисы не используются.'}
 
     def growth_summary(self, agent):
         kernel(agent)
@@ -246,8 +318,8 @@ class KnowledgeMixin:
             outcomes=dict(c.execute('''SELECT l.outcome,COUNT(*) FROM lessons l JOIN requests r
                        ON r.id=l.request_id AND r.agent=l.agent AND r.status='complete' WHERE l.agent=? GROUP BY l.outcome''',(agent,)))
             shared=c.execute('SELECT COUNT(*)'+_ACTIVE+' AND s.agent=?',(agent,)).fetchone()[0]
-            received=c.execute('SELECT COUNT(*)'+_ACTIVE+' AND EXISTS(SELECT 1 FROM adopted_lessons a WHERE a.share_id=s.id AND a.agent=?)',(agent,)).fetchone()[0]
-            available=c.execute('SELECT COUNT(*)'+_ACTIVE+' AND s.agent<>?',(agent,)).fetchone()[0]
+            received=c.execute('SELECT COUNT(*)'+_ACTIVE+' AND EXISTS(SELECT 1 FROM adopted_lessons a WHERE a.share_id=s.id AND a.agent=?)'+_SCOPE_SQL,(agent,agent)).fetchone()[0]
+            available=c.execute('SELECT COUNT(*)'+_ACTIVE+' AND s.agent<>?'+_SCOPE_SQL,(agent,agent)).fetchone()[0]
             documents=c.execute('SELECT COUNT(*) FROM knowledge_documents WHERE agent=?',(agent,)).fetchone()[0]
         return {'agent':agent,'completed':completed,'confirmed':sum(outcomes.values()),'helped':outcomes.get('helped',0),
                 'failed':outcomes.get('failed',0),'shared':shared,'received':received,'available':available,'documents':documents}
@@ -279,6 +351,9 @@ class KnowledgeMixin:
                 lesson=node('lesson:'+str(r['lesson_id']),'lesson',r['agent'],r['text'][:80]);share=node('share:'+str(r['id']),'shared',r['agent'],r['text'][:80])
                 request=node('request:'+r['request_id'],'request',r['agent'],'Завершённое поручение')
                 link('agent:'+r['agent'],lesson,'learned');link(request,lesson,'evidence');link(lesson,share,'published')
+                scoped=set(self._shared_scope(c,r['id']))
+                for a in scoped:
+                    if a in KERNELS and a!=r['agent']:link(share,'agent:'+a,'scope')
                 for a in c.execute('SELECT agent FROM adopted_lessons WHERE share_id=?',(r['id'],)):
-                    if a['agent'] in KERNELS:link(share,'agent:'+a['agent'],'adopted')
+                    if a['agent'] in KERNELS and a['agent'] in scoped:link(share,'agent:'+a['agent'],'adopted')
         return {'nodes':nodes,'links':links}

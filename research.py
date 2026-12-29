@@ -13,6 +13,8 @@ class ResearchMixin:
     def research(self, query, source):
         if not isinstance(query,str) or not 1<=len(query.strip())<=300 or source not in SOURCES:
             raise ValueError("Укажи запрос (до 300 символов) и источник")
+        if hasattr(self, 'court_require_permission'):
+            self.court_require_permission('public_web_search')
         q=query.strip()
         if source.startswith("wiki"):
             lang=source[-2:]

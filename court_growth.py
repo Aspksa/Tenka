@@ -13,7 +13,7 @@ import re
 import time
 from datetime import datetime,timezone
 from core import KERNELS,kernel
-from knowledge import _words,_score,_ACTIVE,_SHARE_FIELDS
+from knowledge import _words,_score,_ACTIVE,_SHARE_FIELDS,_SCOPE_SQL,local_rag_match
 
 SKILLS={
  'empress': [('goal','Понимание цели','Уточняет цель и ограничения, сохраняет намерение хозяина.'),('delegation','Распределение задач','Выбирает уместных исполнителей и обосновывает поручения.'),('synthesis','Итоговое решение','Сверяет доклады и разрешает расхождения с доказательствами.')],
@@ -320,14 +320,18 @@ class CourtGrowthMixin:
         rows,lessons,evals,runs,ratings=self._experience(c,agent,True);bench={r['request_id'] for r in runs};evidence=[]
         evidence_versions={}
         for source in evals+runs:evidence_versions.setdefault(source['request_id'],[]).append(source)
+        controls=[r for r in self._control_runs(c,agent) if r['valid'] and r['current_version'] and r['predeclared']] if hasattr(self,'_control_runs') else []
+        by_control={}
+        for source in controls:by_control.setdefault(source['request_id'],[]).append(source);evidence_versions.setdefault(source['request_id'],[]).append(source)
 
         if query:
             for r in rows.values():
-                if r['status']!='complete' or (r['id'] not in lessons and r['id'] not in ratings):continue
+                if r['status']!='complete' or (r['id'] not in lessons and r['id'] not in ratings and r['id'] not in by_control):continue
                 match=_score(query,r['question'])
                 if match<0.7:continue
                 lesson=lessons.get(r['id']);rating=_avg(ratings.get(r['id'],[]))
                 evidence.append({'request_id':r['id'],'model':r['model'],'match':match,'lesson_outcome':lesson['outcome'] if lesson else None,'rating':rating,'benchmark':r['id'] in bench,'sequence':r['sequence'],
+                                 'control_checks':len(by_control.get(r['id'],[])),'control_passed':sum(x['passed'] for x in by_control.get(r['id'],[])),
                                  'evidence_version':_hash([r['id'],lesson,evidence_versions.get(r['id'],[])])})
         evidence.sort(key=lambda r:(r['match'],r['sequence']),reverse=True);evidence=evidence[:8]
         vals=[]
@@ -335,18 +339,19 @@ class CourtGrowthMixin:
             v=[]
             if r['lesson_outcome'] is not None:v.append(1 if r['lesson_outcome']=='helped' else -1)
             if r['rating'] is not None:v.append((r['rating']-3)/2)
+            if r['control_checks']:v.append(2*r['control_passed']/r['control_checks']-1)
             vals.append(sum(v)/len(v));r.pop('sequence',None)
         # A small sample is deliberately weak evidence; no fake capability level.
         score=round(sum(vals)/(max(3,len(vals))),3) if vals else 0.0
         return {'agent':agent,'score':score,'matched':len(evidence),'helped':sum(r['lesson_outcome']=='helped' for r in evidence),
                 'failed':sum(r['lesson_outcome']=='failed' for r in evidence),'rated':sum(r['rating'] is not None for r in evidence),
-                'average_rating':_avg([r['rating'] for r in evidence if r['rating'] is not None]),'evidence':evidence}
+                'average_rating':_avg([r['rating'] for r in evidence if r['rating'] is not None]),'control_checks':sum(r['control_checks'] for r in evidence),'control_passed':sum(r['control_passed'] for r in evidence),'evidence':evidence}
 
     def _growth_counts(self,c,agent,rows,lessons,ratings,evals,runs):
         complete=[r for r in rows.values() if r['status']=='complete'];evaluated=set(lessons)|set(ratings)
         shared=c.execute('SELECT COUNT(*)'+_ACTIVE+' AND s.agent=?',(agent,)).fetchone()[0]
-        received=c.execute('SELECT COUNT(*)'+_ACTIVE+' AND EXISTS(SELECT 1 FROM adopted_lessons a WHERE a.share_id=s.id AND a.agent=?)',(agent,)).fetchone()[0]
-        available=c.execute('SELECT COUNT(*)'+_ACTIVE+' AND s.agent<>?',(agent,)).fetchone()[0]
+        received=c.execute('SELECT COUNT(*)'+_ACTIVE+' AND EXISTS(SELECT 1 FROM adopted_lessons a WHERE a.share_id=s.id AND a.agent=?)'+_SCOPE_SQL,(agent,agent)).fetchone()[0]
+        available=c.execute('SELECT COUNT(*)'+_ACTIVE+' AND s.agent<>?'+_SCOPE_SQL,(agent,agent)).fetchone()[0]
         return {'completed':len(complete),'confirmed':len(lessons),'helped':sum(r['outcome']=='helped' for r in lessons.values()),'failed':sum(r['outcome']=='failed' for r in lessons.values()),
            'evaluated':len(evaluated),'rated':len(ratings),'average_rating':_avg([_avg(v) for v in ratings.values()]),'undated_completed':sum(r['completed_at'] is None for r in complete),
            'shared':shared,'received':received,'available':available,'documents':c.execute('SELECT COUNT(*) FROM knowledge_documents WHERE agent=?',(agent,)).fetchone()[0],
@@ -357,10 +362,12 @@ class CourtGrowthMixin:
         with self.db() as c:
             profile=self._growth_profile(c,agent);prefs=self._user_preferences(c,agent)
             rows,lessons,evals,runs,ratings=self._experience(c,agent);counts=self._growth_counts(c,agent,rows,lessons,ratings,evals,runs)
+            controls=[r for r in self._control_runs(c,agent) if r['valid'] and r['current_version'] and r['predeclared']] if hasattr(self,'_control_runs') else []
+            counts.update(control_checks=len(controls),control_passed=sum(r['passed'] for r in controls),evaluated=len(set(lessons)|set(ratings)|{r['request_id'] for r in controls}))
             skills=[]
             for id,title,criterion in SKILLS.get(agent,()):
-                records=[r for r in evals if r['skill_id']==id];ids={r['request_id'] for r in records};vals=[r['rating'] for r in records]
-                skills.append({'id':id,'title':title,'criterion':criterion,'completed':len(ids),'evaluated':len(ids),'helped':sum(lessons.get(x,{}).get('outcome')=='helped' for x in ids),'failed':sum(lessons.get(x,{}).get('outcome')=='failed' for x in ids),'rated':len(ids),'average_rating':_avg(vals),'status':'evaluated' if ids else 'unassessed','evaluations':records[-40:]})
+                records=[r for r in evals if r['skill_id']==id];ids={r['request_id'] for r in records};vals=[r['rating'] for r in records];checks=[r for r in controls if r['skill_id']==id];checked_ids={r['request_id'] for r in checks}
+                skills.append({'id':id,'title':title,'criterion':criterion,'completed':len(ids|checked_ids),'evaluated':len(ids|checked_ids),'helped':sum(lessons.get(x,{}).get('outcome')=='helped' for x in ids),'failed':sum(lessons.get(x,{}).get('outcome')=='failed' for x in ids),'rated':len(ids),'average_rating':_avg(vals),'status':'evaluated' if ids else 'checked' if checks else 'unassessed','evaluations':records[-40:],'control_checks':len(checks),'control_passed':sum(r['passed'] for r in checks)})
             history=[]
             for r in reversed(list(rows.values())[-80:]):
                 history.append({'request_id':r['id'],'model':r['model'],'status':r['status'],'sequence':r['sequence'],'created':r['created'],'completed_at':r['completed_at'],
@@ -369,7 +376,7 @@ class CourtGrowthMixin:
             def day(value):
                 d=_date(value)
                 if d is None:return None
-                return days.setdefault(d,{'date':d,'completed':0,'evaluated_ids':set(),'ratings':{},'helped':0,'failed':0})
+                return days.setdefault(d,{'date':d,'completed':0,'evaluated_ids':set(),'ratings':{},'helped':0,'failed':0,'control_checks':0,'control_passed':0})
             for r in rows.values():
                 d=day(r['completed_at']) if r['status']=='complete' else None
                 if d is not None:d['completed']+=1
@@ -379,6 +386,9 @@ class CourtGrowthMixin:
             for r in evals+runs:
                 d=day(r['updated'])
                 if d is not None:d['evaluated_ids'].add(r['request_id']);d['ratings'].setdefault(r['request_id'],[]).append(r['rating'])
+            for r in controls:
+                d=day(r['updated'])
+                if d is not None:d['evaluated_ids'].add(r['request_id']);d['control_checks']+=1;d['control_passed']+=int(r['passed'])
             timeline=[]
             for _,d in sorted(days.items())[-90:]:
                 ids=d.pop('evaluated_ids');rs=d.pop('ratings');timeline.append({**d,'evaluated':len(ids),'rated':len(rs),'average_rating':_avg([_avg(x) for x in rs.values()])})
@@ -404,16 +414,21 @@ class CourtGrowthMixin:
             agent=ref['agent'];r=self._completed_request(c,agent,ref['request_id']);id=r['id']
             lesson=c.execute('SELECT id,outcome,text,created FROM lessons WHERE agent=? AND request_id=?',(agent,id)).fetchone()
             evals=self._valid_evaluations(c,agent,id);runs=[b for b in self._benchmark_runs(c,agent,request_id=id) if b['valid']]
-            if not lesson and not evals and not runs:raise ValueError('Запрос должен иметь подтверждённую обратную связь или оценку')
+            controls=[b for b in self._control_runs(c,agent,request_id=id) if b['valid'] and b['current_version'] and b['predeclared']] if hasattr(self,'_control_runs') else []
+            if not lesson and not evals and not runs and not controls:raise ValueError('Запрос должен иметь подтверждённую обратную связь или оценку')
             # Exact private evidence stays local; only a hash and public-safe IDs
             # are exposed in provenance. Edits/revocations invalidate the version.
-            return {'agent':agent,'request_id':id},_hash([self._request_fingerprint(r),dict(lesson) if lesson else None,evals,runs])
+            basis=[self._request_fingerprint(r),dict(lesson) if lesson else None,evals,runs]
+            if controls:basis.append(controls)
+            return {'agent':agent,'request_id':id},_hash(basis)
         raise ValueError('Выберите источник: подтверждение хозяина, опубликованный урок, документ или оценённый запрос')
 
     def save_court_knowledge(self,title,text,source_kind,source_ref,agents,id=None):
         title=_text(title,'Название факта',150);text=_text(text,'Подтверждённая хозяином запись',2000);agents=_scope(agents);now=int(time.time())
         with self.lock,self.db() as c:
             c.execute('BEGIN IMMEDIATE');source_ref,fingerprint=self._fact_source(c,source_kind,source_ref);source_json=_JSON(source_ref);scope=_JSON(agents)
+            if source_kind=='lesson' and not set(agents)<=set(self._shared_scope(c,source_ref)):
+                raise ValueError('Область общего факта не может быть шире подтверждённой области исходного урока')
             if id is None:
                 if c.execute('SELECT COUNT(*) FROM court_fact_library').fetchone()[0]>=1000:raise ValueError('Лимит общих фактов — 1000')
                 id=c.execute('INSERT INTO court_fact_library(created) VALUES(?)',(now,)).lastrowid;version=1
@@ -445,6 +460,7 @@ class CourtGrowthMixin:
                 try:
                     _,fingerprint=self._fact_source(c,r['source_kind'],ref)
                     if fingerprint!=r['source_fingerprint']:reason='source_changed'
+                    elif r['source_kind']=='lesson' and not set(scope)<=set(self._shared_scope(c,ref)):reason='source_scope_changed'
                 except ValueError:reason='source_unavailable'
             active=reason is None
             if agent is not None and (not active or agent not in scope):continue
@@ -456,12 +472,14 @@ class CourtGrowthMixin:
     def court_knowledge_context(self,c,agent,question):
         _agent(agent);question=_text(question,'Запрос',8000,True);query=set(sorted(set(_words(question)))[:80])
         if not query:return []
-        rows=self._fact_rows(c,agent);rows.sort(key=lambda r:(_score(query,r['title']+' '+r['text']),r['id']),reverse=True)
+        rows=[]
+        for r in self._fact_rows(c,agent):
+            match=local_rag_match(query,r['title']+' '+r['text'])
+            if match['score']:rows.append((match['tier'],match['score'],r['id'],r,match))
         results=[];used=0
-        for r in rows:
-            if not _score(query,r['title']+' '+r['text']):continue
-            item={k:r[k] for k in ('id','version','title','text','source_kind','source_ref','agents','provenance')};size=len(_JSON(item))
-            if used+size>2500:continue
+        for _,_,_,r,match in sorted(rows,reverse=True):
+            item={k:r[k] for k in ('id','version','title','text','source_kind','source_ref','agents','provenance')};item['match']=match;size=len(_JSON(item))
+            if used+size>2800:continue
             results.append(item);used+=size
             if len(results)>=4:break
         return results
@@ -519,5 +537,5 @@ class CourtGrowthMixin:
     def court_knowledge_state(self,agent=None):
         with self.db() as c:
             history=self._fact_rows(c,agent,True);facts=self._fact_rows(c,agent);graph=self._fact_graph(c,history,agent)
-        return {'facts':facts,'history':history,'graph':graph,'counts':{'total':len(facts),'active':sum(r['active'] for r in facts),'versions':len(history),'revoked':sum(r['reason']=='revoked' for r in facts),'stale':sum(r['reason'] in ('source_changed','source_unavailable') for r in facts)},
+        return {'facts':facts,'history':history,'graph':graph,'counts':{'total':len(facts),'active':sum(r['active'] for r in facts),'versions':len(history),'revoked':sum(r['reason']=='revoked' for r in facts),'stale':sum(r['reason'] in ('source_changed','source_unavailable','source_scope_changed') for r in facts)},
                 'notice':'Общие знания подтверждает хозяин; это не автоматическая проверка внешней истины. Каждая версия хранит основание и явный список получателей. Отозванные, заменённые или изменившиеся источники исключены из контекста.'}

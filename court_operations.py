@@ -13,9 +13,11 @@ import re
 import sqlite3
 import time
 from pathlib import PurePosixPath
+from court_personal import CourtPersonalMixin, CAPABILITIES
+from core import KERNELS
 
 TASK_AGENTS = frozenset(('maid', 'chancellor'))
-OPERATION_AGENTS = TASK_AGENTS | frozenset(('engineer', 'tester'))
+OPERATION_AGENTS = TASK_AGENTS | frozenset(('engineer', 'tester','guard'))
 TASK_STATUSES = ('open', 'in_progress', 'done', 'cancelled')
 TASK_LIMIT = 500
 DEPENDENCY_LIMIT = 16
@@ -31,7 +33,7 @@ PROJECT_EXTENSIONS = (
 )
 PLANNER_NOTICE = ('Общий локальный список, заполненный владельцем вручную. '
                   'Напоминания показываются только при открытом приложении '
-                  'и не отправляются в ОС, почту или модель. Статусы меняет владелец, '
+                  'без разрешения Кэйры и подтверждения не отправляются в браузерные уведомления. Статусы меняет владелец, '
                   'поручения автоматически не исполняются.')
 PROJECT_NOTICE = ('Только явно выбранные текстовые файлы. Содержимое не сохраняется '
                   'и не отправляется в Cloud.ru; команды не запускаются. '
@@ -125,7 +127,7 @@ def _path(raw):
     return raw, suffix
 
 
-class CourtOperationsMixin:
+class CourtOperationsMixin(CourtPersonalMixin):
     def init_court_operations(self, c):
         c.executescript('''
             CREATE TABLE IF NOT EXISTS court_local_tasks(
@@ -147,6 +149,7 @@ class CourtOperationsMixin:
                 report TEXT NOT NULL
             );
         ''')
+        self._init_personal_operations(c)
 
     def _local_graph(self, c):
         statuses = dict(c.execute('SELECT id,status FROM court_local_tasks'))
@@ -156,7 +159,7 @@ class CourtOperationsMixin:
                 graph[task].append(prerequisite)
         return statuses, graph
 
-    def _planner_state(self, agent):
+    def _planner_state(self, agent, include_agenda=True):
         now = int(time.time())
         with self.db() as c:
             statuses, graph = self._local_graph(c)
@@ -178,12 +181,16 @@ class CourtOperationsMixin:
                'reminders': [r for r in tasks if r['reminder_due']], 'now': now, 'notice': PLANNER_NOTICE}
         if agent == 'chancellor':
             out['court'] = self._court_status_metadata()
+        if include_agenda:
+            out['agenda'] = self.court_calendar(agent)
         return out
 
     def court_operations_state(self, agent):
         _agent(agent, OPERATION_AGENTS)
         if agent in TASK_AGENTS:
             return self._planner_state(agent)
+        if agent == 'guard':
+            return {'agent':agent,'permissions':self.court_permission_state(agent),'notice':'Локальные разрешения новых возможностей.'}
         if agent == 'tester':
             return {'agent': agent, 'diagnostics': self.court_diagnostics(),
                     'notice': 'Локальная диагностика при запуске и обновление устаревшего отчёта. Никаких исправлений без владельца.'}
@@ -250,12 +257,14 @@ class CourtOperationsMixin:
             if c.execute('SELECT 1 FROM court_local_dependencies WHERE prerequisite_id=? LIMIT 1', (id,)).fetchone():
                 raise ValueError('Другие задачи зависят от этой записи. Сначала измените зависимости')
             c.execute('DELETE FROM court_local_dependencies WHERE task_id=?', (id,))
+            c.execute('DELETE FROM court_notification_confirmed WHERE task_id=?',(id,))
             if c.execute('DELETE FROM court_local_tasks WHERE id=?', (id,)).rowcount != 1:
                 raise ValueError('Задача не найдена')
             c.execute('DELETE FROM court_diagnostic_cache')
         return self._planner_state(agent)
 
     def court_project_analyze(self, files):
+        self.court_require_permission('project_analysis')
         if not isinstance(files, list) or not 1 <= len(files) <= PROJECT_MAX_FILES:
             raise ValueError('Выберите от одного до двадцати текстовых файлов')
         staged, seen, total = [], set(), 0
@@ -320,6 +329,44 @@ class CourtOperationsMixin:
                     check('planner_blocked_state','Начатая или выполненная задача с невыполненной зависимостью',stalled),
                     check('planner_invalid_due','Неверное время напоминания',invalid_due)]
 
+    def _deep_operation_checks(self):
+        checks=[]
+        def add(key,label,count):
+            checks.append({'key':key,'label':label,'count':int(count),'status':'warning' if count else 'ok',
+                           'verdict':'FAIL' if count else 'PASS'})
+        with self.db() as c:
+            until=time.monotonic()+2
+            c.set_progress_handler(lambda: int(time.monotonic()>until),1000)
+            try:
+                queries=(
+                    ('clock_orphan','Время без запроса', '''SELECT COUNT(*) FROM court_request_clock k LEFT JOIN requests r ON r.id=k.request_id WHERE r.id IS NULL'''),
+                    ('clock_order','Некорректная последовательность времени запроса', '''SELECT COUNT(*) FROM court_request_clock WHERE (created IS NOT NULL AND completed_at IS NOT NULL AND completed_at<created) OR created<0 OR completed_at<0'''),
+                    ('shared_scope_orphan','Область доступа без публикации', '''SELECT COUNT(*) FROM shared_lesson_scopes sc LEFT JOIN shared_lessons s ON s.id=sc.share_id WHERE s.id IS NULL'''),
+                    ('shared_scope_empty','Активная публикация без адресатов', '''SELECT COUNT(*) FROM shared_lessons s WHERE s.revoked IS NULL AND NOT EXISTS(SELECT 1 FROM shared_lesson_scopes sc WHERE sc.share_id=s.id)'''),
+                    ('adopted_orphan','Заимствованный урок без публикации', '''SELECT COUNT(*) FROM adopted_lessons a LEFT JOIN shared_lessons s ON s.id=a.share_id WHERE s.id IS NULL'''),
+                    ('evaluation_orphan','Активная оценка без завершённого запроса персонажа', '''SELECT COUNT(*) FROM court_request_evaluations e LEFT JOIN requests r ON r.id=e.request_id AND r.agent=e.agent AND r.status='complete' WHERE e.revoked IS NULL AND r.id IS NULL'''),
+                    ('benchmark_version_orphan','Версия контрольной задачи без задачи', '''SELECT COUNT(*) FROM court_benchmark_versions v LEFT JOIN court_benchmarks b ON b.id=v.benchmark_id WHERE b.id IS NULL'''),
+                    ('benchmark_rating_orphan','Активная оценка без версии контрольной задачи', '''SELECT COUNT(*) FROM court_benchmark_ratings r LEFT JOIN court_benchmark_versions v ON v.benchmark_id=r.benchmark_id AND v.version=r.version WHERE r.revoked IS NULL AND v.benchmark_id IS NULL'''),
+                    ('fact_version_orphan','Версия факта без записи библиотеки', '''SELECT COUNT(*) FROM court_fact_versions v LEFT JOIN court_fact_library f ON f.id=v.fact_id WHERE f.id IS NULL'''),
+                    ('task_time_order','Некорректные даты создания и изменения задачи', '''SELECT COUNT(*) FROM court_local_tasks WHERE created<0 OR updated<created OR typeof(created)<>'integer' OR typeof(updated)<>'integer' ''' ),
+                    ('notify_orphan','Подтверждённое уведомление без задачи', '''SELECT COUNT(*) FROM court_notification_confirmed n LEFT JOIN court_local_tasks t ON t.id=n.task_id WHERE t.id IS NULL'''),
+                )
+                for key,label,query in queries:
+                    add(key,label,c.execute(query).fetchone()[0])
+                marks=','.join('?'*len(KERNELS))
+                add('profile_unknown_agent','Профиль неизвестного персонажа',c.execute(
+                    f'SELECT COUNT(*) FROM court_agent_profiles WHERE agent NOT IN ({marks})',tuple(KERNELS)).fetchone()[0])
+                add('share_scope_unknown_agent','Область доступа неизвестного персонажа',c.execute(
+                    f'SELECT COUNT(*) FROM shared_lesson_scopes WHERE agent NOT IN ({marks})',tuple(KERNELS)).fetchone()[0])
+                marks=','.join('?'*len(CAPABILITIES))
+                add('permission_unknown','Разрешение неизвестной возможности',c.execute(
+                    f'SELECT COUNT(*) FROM court_permissions WHERE capability NOT IN ({marks}) OR allowed NOT IN(0,1)',tuple(CAPABILITIES)).fetchone()[0])
+                add('permission_revision','Отсутствует корректная ревизия разрешений',int(c.execute(
+                    "SELECT COUNT(*) FROM court_permission_revision WHERE id=1 AND revision>=0 AND typeof(revision)='integer'").fetchone()[0]!=1))
+            finally:
+                c.set_progress_handler(None,0)
+        return checks
+
     def court_diagnostics(self, refresh=False):
         if type(refresh) is not bool:
             raise ValueError('Неверный режим диагностики')
@@ -337,7 +384,7 @@ class CourtOperationsMixin:
                     pass
             base = self._database_diagnostics()
             try:
-                extra = self._planner_diagnostic_checks()
+                extra = self._planner_diagnostic_checks() + self._deep_operation_checks()
                 checks = base['checks'] + extra
                 if base['verdict'] == 'INCONCLUSIVE':
                     status, verdict = 'inconclusive', 'INCONCLUSIVE'
