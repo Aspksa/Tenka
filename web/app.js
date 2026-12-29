@@ -3,7 +3,7 @@ const $=id=>document.getElementById(id);
 const token=document.querySelector('meta[name=tenka-token]').content;
 let state,agent='empress',generation=0,editId=null,prepared=null,pending=false,previewEpoch=0;
 const drafts={};
-const symbols={empress:'天',maid:'狐',guard:'盾',librarian:'書',scout:'星',advisor:'理'};
+const symbols={empress:'天',maid:'狐',guard:'盾',librarian:'書',scout:'星',advisor:'理',chronicler:'史',writer:'筆',mentor:'学',tester:'検',chancellor:'政',engineer:'工'};
 async function api(name,body={}){
  const res=await fetch('/api/'+name,{method:'POST',headers:{'Content-Type':'application/json','X-Tenka':token},body:JSON.stringify(body)});
  const data=await res.json();if(!res.ok)throw Error(data.error||'Ошибка');return data;
@@ -96,16 +96,41 @@ function reportError(e){$('toolstatus').textContent=e.message||String(e)}
 function renderToolRows(container,rows,empty,make){container.replaceChildren();if(!rows.length)container.append(toolText(empty));else for(const row of rows)container.append(make(row))}
 function toolName(id){return state?.agents.find(a=>a.id===id)?.name||id}
 window.openCourtTools=(id=agent)=>{
- toolsAgent=id;toolsTab=({guard:'guard',scout:'research',librarian:'documents'})[id]||'knowledge';
+ toolsAgent=id;document.querySelector('[data-tool=role]').hidden=!['chronicler','writer','mentor','tester','chancellor','engineer'].includes(id);toolsTab=({guard:'guard',scout:'research',librarian:'documents',writer:'role',chronicler:'role',mentor:'role',tester:'role',chancellor:'role',engineer:'role'})[id]||'knowledge';
  if(!$('toolsdialog').open)$('toolsdialog').showModal();showTool(toolsTab)
 };
 $('courttools').onclick=()=>window.openCourtTools(agent);
 document.querySelectorAll('[data-tool]').forEach(b=>b.onclick=()=>showTool(b.dataset.tool));
 async function showTool(tab){
- const epoch=++toolEpoch,a=toolsAgent;toolsTab=tab;const c=$('toolcontent');c.replaceChildren();$('tooltitle').textContent=({knowledge:'Поиск памяти',documents:'Документы',shared:'Библиотека опыта',growth:'Развитие',research:'Публичный поиск',guard:'Проверка безопасности'})[tab];$('toolagent').textContent=toolName(a)+' · отдельное ядро';$('toolstatus').textContent='';document.querySelectorAll('[data-tool]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.tool===tab)));
+ const epoch=++toolEpoch,a=toolsAgent;toolsTab=tab;const c=$('toolcontent');c.replaceChildren();$('tooltitle').textContent=({role:'Рабочее ядро',knowledge:'Поиск памяти',documents:'Документы',shared:'Библиотека опыта',growth:'Развитие',research:'Публичный поиск',guard:'Проверка безопасности'})[tab];$('toolagent').textContent=toolName(a)+' · отдельное ядро';$('toolstatus').textContent='';document.querySelectorAll('[data-tool]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.tool===tab)));
  const valid=()=>epoch===toolEpoch&&$('toolsdialog').open;
  try{
-  if(tab==='knowledge'){
+  if(tab==='role'){
+   const report=await api('role-tools',{agent:a});if(!valid())return;
+   $('tooltitle').textContent=report.title;c.append(toolText(report.description));
+   const summary=el('div','toolmetrics');for(const m of report.summary||[]){const tile=el('div','toolmetric');tile.append(el('b','',String(m.value)),el('span','',m.label));summary.append(tile)}if(summary.children.length)c.append(summary);
+   const items=el('div','toolresults');for(const x of report.items||[])if(a!=='engineer')items.append(toolEntry(x.title,x.detail||''));if(items.children.length)c.append(items);
+   if(a==='writer'){
+      const input=toolField('Вставь отрывок рукописи',24000,true),out=el('div','toolmetrics');
+      c.append(input,toolButton('Разобрать объём текста',async()=>{try{const stats=await api('writing-stats',{agent:a,text:input.value});if(!valid())return;out.replaceChildren();const labels={characters:'Символы',words:'Слова',unique_words:'Разные слова',sentences:'Предложения',paragraphs:'Абзацы',reading_minutes:'Минут чтения'};for(const [k,v] of Object.entries(stats)){if(!labels[k])continue;const tile=el('div','toolmetric');tile.append(el('b','',String(v)),el('span','',labels[k]));out.append(tile)}}catch(e){if(valid())reportError(e)}}),out,toolButton('Открыть рукописи',()=>showTool('documents')));
+   }else if(a==='mentor'){
+      c.append(toolButton('Библиотека навыков →',()=>showTool('shared')),toolButton('Мои результаты →',()=>showTool('growth')));
+   }else if(a==='engineer'){
+      const title=toolField('Название сценария',100),box=el('div','toolrecipe'),selected=[];
+      for(const row of report.recipe_steps||[]){const label=el('label','check'),check=el('input');check.type='checkbox';check.value=row.id;label.append(check,document.createTextNode(' '+row.label));check.onchange=()=>{if(check.checked)selected.push(check.value);else selected.splice(selected.indexOf(check.value),1)};box.append(label)}
+      c.append(toolText('Создавай локальные сценарии из разрешённых инструментов. Порядок соответствует выбору; нет команд ОС, сети или автоматического запуска Cloud.ru.'),title,box,toolButton('Сохранить сценарий',async()=>{try{await api('save-recipe',{agent:a,title:title.value,steps:selected});if(valid())showTool('role')}catch(e){if(valid())reportError(e)}}));
+      const stepLabels=Object.fromEntries((report.recipe_steps||[]).map(r=>[r.id,r.label]));
+      const recipes=el('div','toolresults');c.append(recipes);renderToolRows(recipes,report.recipes||[],'Сценариев ещё нет.',x=>{const b=toolEntry(x.title,(x.steps||[]).map(k=>stepLabels[k]||k).join(' → '));const detail=el('div','recipe-result');detail.hidden=true;b.append(toolButton('Выполнить локально',async()=>{try{const result=await api('run-recipe',{agent:a,id:x.id});if(valid()){detail.replaceChildren();for(const step of result.results){const v=step.result,card=el('section','recipe-step');card.append(el('strong','',step.label));let summary='';
+            if(step.step==='database_check')summary=(v.verdict||v.status)+' · проверок: '+(v.checks||[]).length;
+            else if(step.step==='court_status')summary='Выполняются: '+v.counts.pending+' · завершены: '+v.counts.complete+' · прерваны: '+v.counts.unknown;
+            else if(step.step==='chronicle')summary='Запросы: '+v.counts.requests+' · уроки: '+v.counts.confirmed_lessons+' · поручения: '+v.counts.court_runs;
+            else if(step.step==='growth')summary='Подтверждено: '+v.totals.confirmed+' · помогло: '+v.totals.helped+' · навыки: '+v.totals.received;
+            else if(step.step==='shared_library')summary='Опубликовано: '+v.count;
+            else if(step.step==='own_documents')summary='Документов: '+(Array.isArray(v)?v.length:0);
+            card.append(toolText(summary,'tooltext'));const more=el('details','recipe-more');more.append(el('summary','','Детали проверки'),el('pre','',JSON.stringify(v,null,2)));card.append(more);detail.append(card)}detail.hidden=false;$('toolstatus').textContent='Локальный сценарий выполнен · '+result.results.length+' шагов'}}catch(e){if(valid())reportError(e)}}),toolButton('Удалить',async()=>{if(!confirm('Удалить сохранённый сценарий?'))return;try{await api('delete-recipe',{agent:a,id:x.id});if(valid())showTool('role')}catch(e){if(valid())reportError(e)}}),detail);return b});
+   }
+   c.append(toolButton('Обновить рабочее ядро',()=>showTool('role')));
+  }else if(tab==='knowledge'){
    const q=toolField('Что найти в памяти?',800),list=el('div','toolresults');
    c.append(toolText('Поиск выполняется локально в личной памяти, документах и общем подтверждённом опыте.'),q,toolButton('Найти',async()=>{try{const r=await api('retrieve-knowledge',{agent:a,question:q.value});if(valid())renderToolRows(list,r.results,'Совпадений нет.',x=>toolEntry(({memory:'Личная память',lesson:'Личный урок',lessons:'Личный урок',shared:'Общий опыт',document:'Документ',documents:'Документ'})[x.source]||x.source+' · '+toolName(x.agent),x.text))}catch(e){if(valid())reportError(e)}}),list)
   }else if(tab==='documents'){

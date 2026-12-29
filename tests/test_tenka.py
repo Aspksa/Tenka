@@ -129,7 +129,7 @@ class Tests(unittest.TestCase):
         try:
             with urllib.request.urlopen(url+"/") as r:self.assertIn(self.a.token.encode(),r.read())
             q=urllib.request.Request(url+"/api/state",data=b"{}",headers={"X-Tenka":self.a.token,"Content-Type":"application/json"})
-            with urllib.request.urlopen(q) as r:self.assertEqual(len(json.load(r)["agents"]),6)
+            with urllib.request.urlopen(q) as r:self.assertEqual(len(json.load(r)["agents"]),12)
             with self.assertRaises(urllib.error.HTTPError) as e:
                 urllib.request.urlopen(urllib.request.Request(url+"/api/state",data=b"{}"))
             self.assertEqual(e.exception.code,403)

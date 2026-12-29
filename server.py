@@ -8,6 +8,7 @@ from map_settings import DEFAULTS, checked
 from knowledge import KnowledgeMixin
 from court import CourtMixin
 from research import ResearchMixin
+from court_tools import CourtToolsMixin
 
 ROOT = Path(__file__).resolve().parent
 BASE = "https://foundation-models.api.cloud.ru/v1"
@@ -41,7 +42,7 @@ class Provider:
         if not isinstance(answer,str) or not answer.strip(): raise ValueError("Пустой ответ модели")
         return answer
 
-class App(KnowledgeMixin,CourtMixin,ResearchMixin):
+class App(KnowledgeMixin,CourtMixin,ResearchMixin,CourtToolsMixin):
     def __init__(self, path, provider=None):
         self.path=Path(path);self.path.parent.mkdir(parents=True,exist_ok=True)
         self.provider=provider or Provider();self.key="";self.models=[];self.model="";self.lock=threading.RLock()
@@ -57,6 +58,7 @@ class App(KnowledgeMixin,CourtMixin,ResearchMixin):
             """)
             self.init_knowledge(c)
             self.init_court(c)
+            self.init_court_tools(c)
     @contextmanager
     def db(self):
         c=sqlite3.connect(self.path,timeout=10)
@@ -258,10 +260,11 @@ def handler(app):
                 routes={"/api/state":app.state,"/api/atlas":app.atlas,"/api/map-settings":app.map_settings,"/api/save-map-settings":app.save_map_settings,"/api/save-lesson":app.save_lesson,"/api/feedback-candidate":app.feedback_candidate,"/api/delete-lesson":app.delete_lesson,"/api/connect":app.connect,"/api/disconnect":app.disconnect,"/api/select":app.select,"/api/history":app.history,"/api/memory":app.memories,"/api/save-memory":app.save_memory,"/api/delete-memory":app.delete_memory,"/api/preview":app.preview,"/api/send":app.send,"/api/request":app.request,
                 "/api/court-plan":app.plan_court,"/api/court-preview":app.court_preview,"/api/court-send":app.court_send,"/api/court-status":app.court_status,"/api/court-tasks":app.court_tasks,
                 "/api/shared-library":app.shared_library,"/api/share-lesson":app.share_lesson,"/api/revoke-shared":app.revoke_shared,"/api/adopt-shared":app.adopt_shared,"/api/unadopt-shared":app.unadopt_shared,"/api/retrieve-knowledge":app.retrieve_knowledge,"/api/knowledge-graph":app.knowledge_graph,"/api/growth-summary":app.growth_summary,
-                "/api/import-document":app.import_document,"/api/list-documents":app.list_documents,"/api/delete-document":app.delete_document,"/api/research":app.research,"/api/guard-report":app.guard_report}
+                "/api/import-document":app.import_document,"/api/list-documents":app.list_documents,"/api/delete-document":app.delete_document,"/api/research":app.research,"/api/guard-report":app.guard_report,
+                "/api/role-tools":app.role_tools,"/api/writing-stats":app.writing_stats,"/api/list-recipes":app.list_recipes,"/api/save-recipe":app.save_recipe,"/api/delete-recipe":app.delete_recipe,"/api/run-recipe":app.run_recipe}
                 if self.path not in routes:self.respond(404,{"error":"Не найдено"});return
                 # Mutations affecting prepared local context serialize with send-time checks.
-                mutations={"/api/save-memory","/api/delete-memory","/api/save-lesson","/api/delete-lesson","/api/share-lesson","/api/revoke-shared","/api/adopt-shared","/api/unadopt-shared","/api/import-document","/api/delete-document"}
+                mutations={"/api/save-memory","/api/delete-memory","/api/save-lesson","/api/delete-lesson","/api/share-lesson","/api/revoke-shared","/api/adopt-shared","/api/unadopt-shared","/api/import-document","/api/delete-document","/api/save-recipe","/api/delete-recipe","/api/run-recipe"}
                 if self.path in mutations:
                     with app.lock: result=routes[self.path](**b)
                 else: result=routes[self.path](**b)
