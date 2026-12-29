@@ -1,3 +1,4 @@
+from contextlib import closing
 import json,sqlite3,tempfile,time,unittest
 from pathlib import Path
 from server import App
@@ -65,7 +66,7 @@ class GrowthTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.a.save_request_evaluation('maid',rid,'organization',True)
     def test_legacy_dates_not_invented(self):
         old=Path(self.tmp.name)/'legacy.db'
-        with sqlite3.connect(old) as c:
+        with closing(sqlite3.connect(old)) as connection, connection as c:
             c.execute("CREATE TABLE requests(id TEXT PRIMARY KEY, agent TEXT NOT NULL, model TEXT NOT NULL, question TEXT NOT NULL, status TEXT NOT NULL, answer TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '')")
             c.execute("INSERT INTO requests(id,agent,model,question,status) VALUES('old','maid','mock','legacy','complete')")
         app=App(old,self.provider);g=app.court_growth('maid');self.assertEqual(g['counts']['completed'],1);self.assertEqual(g['counts']['undated_completed'],1);self.assertEqual(g['timeline'],[]);self.assertIsNone(g['history'][0]['completed_at'])
