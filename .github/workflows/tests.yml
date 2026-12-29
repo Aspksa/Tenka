@@ -18,3 +18,5 @@ jobs:
       - run: node --check web/story.js
       - run: node --check web/life.js
       - run: node --check web/realism.js
+      - run: node --check web/auto-memory.js
+      - run: node --check web/long-chapter.js

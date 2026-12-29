@@ -19,6 +19,8 @@ from story_life import StoryLifeMixin
 from story_candidates import StoryCandidatesMixin
 from realism_data import RealismDataMixin
 from realism_review import RealismReviewMixin
+from novel_auto_memory import NovelAutoMemoryMixin
+from long_chapter import LongChapterMixin
 
 ROOT = Path(__file__).resolve().parent
 BASE = "https://foundation-models.api.cloud.ru/v1"
@@ -60,7 +62,7 @@ class Provider:
         if not isinstance(answer,str) or not answer.strip():raise ValueError("Пустой ответ модели")
         return answer
 
-class App(KnowledgeMixin,CourtMixin,ResearchMixin,CourtToolsMixin,NovelMixin,LiteraryCouncilMixin,LiteraryEvidenceMixin,StoryWorldMixin,SceneCraftMixin,NovelStructureMixin,StoryLifeMixin,StoryCandidatesMixin,RealismDataMixin,RealismReviewMixin):
+class App(KnowledgeMixin,CourtMixin,ResearchMixin,CourtToolsMixin,NovelMixin,LiteraryCouncilMixin,LiteraryEvidenceMixin,StoryWorldMixin,SceneCraftMixin,NovelStructureMixin,StoryLifeMixin,StoryCandidatesMixin,RealismDataMixin,RealismReviewMixin,NovelAutoMemoryMixin,LongChapterMixin):
     def __init__(self, path, provider=None):
         self.path=Path(path);self.path.parent.mkdir(parents=True,exist_ok=True)
         self.provider=provider or Provider();self.key="";self.models=[];self.model="";self.lock=threading.RLock()
@@ -85,6 +87,8 @@ class App(KnowledgeMixin,CourtMixin,ResearchMixin,CourtToolsMixin,NovelMixin,Lit
             self.init_story_life(c)
             self.init_story_candidates(c)
             self.init_realism(c)
+            self.init_auto_memory(c)
+            self.init_long_chapters(c)
     @contextmanager
     def db(self):
         c=sqlite3.connect(self.path,timeout=10)
@@ -269,7 +273,7 @@ def handler(app):
             return self.headers.get("Host")==f"127.0.0.1:{self.server.server_port}"
         def do_GET(self):
             if not self.local():self.respond(403,{"error":"Недопустимый адрес"});return
-            paths={"/":("index.html","text/html; charset=utf-8"),"/style.css":("style.css","text/css; charset=utf-8"),"/app.js":("app.js","application/javascript; charset=utf-8"),"/atlas.js":("atlas.js","application/javascript; charset=utf-8"),"/novel.js":("novel.js","application/javascript; charset=utf-8"),"/novel.css":("novel.css","text/css; charset=utf-8"),"/story.js":("story.js","application/javascript; charset=utf-8"),"/story.css":("story.css","text/css; charset=utf-8"),"/life.js":("life.js","application/javascript; charset=utf-8"),"/life.css":("life.css","text/css; charset=utf-8"),"/realism.js":("realism.js","application/javascript; charset=utf-8"),"/realism.css":("realism.css","text/css; charset=utf-8")}
+            paths={"/":("index.html","text/html; charset=utf-8"),"/style.css":("style.css","text/css; charset=utf-8"),"/app.js":("app.js","application/javascript; charset=utf-8"),"/atlas.js":("atlas.js","application/javascript; charset=utf-8"),"/novel.js":("novel.js","application/javascript; charset=utf-8"),"/novel.css":("novel.css","text/css; charset=utf-8"),"/story.js":("story.js","application/javascript; charset=utf-8"),"/story.css":("story.css","text/css; charset=utf-8"),"/life.js":("life.js","application/javascript; charset=utf-8"),"/life.css":("life.css","text/css; charset=utf-8"),"/realism.js":("realism.js","application/javascript; charset=utf-8"),"/realism.css":("realism.css","text/css; charset=utf-8"),"/auto-memory.js":("auto-memory.js","application/javascript; charset=utf-8"),"/long-chapter.js":("long-chapter.js","application/javascript; charset=utf-8"),"/chapter-flow.css":("chapter-flow.css","text/css; charset=utf-8")}
             if self.path in paths:
                 name,kind=paths[self.path]
                 content=(ROOT/"web"/name).read_bytes()
@@ -295,6 +299,8 @@ def handler(app):
                 "/api/world-state":app.world_state,"/api/world-save":app.world_save,"/api/world-delete":app.world_delete,
                 "/api/scene-plan":app.scene_plan,"/api/scene-check":app.scene_check,"/api/editor-summary":app.editor_summary,"/api/generation-comparison":app.generation_comparison,"/api/save-edit-lesson":app.save_edit_lesson,
                 "/api/list-volumes":app.list_volumes,"/api/save-volume":app.save_volume,"/api/delete-volume":app.delete_volume,
+                "/api/auto-memory-state":app.auto_memory_state,"/api/auto-memory-decide":app.auto_memory_decide,
+                "/api/long-chapter-state":app.long_chapter_state,"/api/long-chapter-create":app.long_chapter_create,"/api/long-chapter-next":app.long_chapter_next,"/api/long-chapter-stop":app.long_chapter_stop,"/api/long-chapter-refresh":app.long_chapter_refresh,"/api/long-chapter-scene-save":app.long_chapter_scene_save,
                 "/api/realism-state":app.realism_state,"/api/realism-save":app.realism_save,"/api/realism-delete":app.realism_delete,"/api/realism-review":app.realism_review,
                 "/api/life-state":app.life_state,"/api/life-save":app.life_save,"/api/life-delete":app.life_delete,
                 "/api/story-extract":app.story_extract,"/api/story-candidates":app.story_candidates,"/api/story-candidate-apply":app.story_candidate_apply,"/api/story-candidate-dismiss":app.story_candidate_dismiss,"/api/chapter-plan":app.chapter_plan}

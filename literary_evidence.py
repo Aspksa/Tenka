@@ -29,6 +29,11 @@ def build_review_sources(data):
         label=(label+" · " if label else "")+provenance.get(r.get("provenance"),"Авторская запись")
         details={k:v for k,v in r.items() if k in ("label","kind","values","provenance","character_names","part_id")}
         add("R"+str(r.get("id","")),label or str(r.get("provenance") or "Авторская запись / план"),json.dumps(details,ensure_ascii=False),540)
+    for kind in ("confirmed","hints"):
+        for r in data.get("auto_memory",{}).get(kind,[])[:5]:
+            src=r.get("source") or {};label=src.get("label") or ("Глава "+str(src.get("chapter","?"))+", часть "+str(src.get("part","?")))
+            tag="Подтверждённая аннотация автора" if kind=="confirmed" else "Цитата-подсказка, не канон"
+            add("AM"+str(r.get("id","")),tag+" · "+label,r.get("excerpt",""),480)
     for x in data.get("memory",[])[:4]:
         add("P"+str(x["id"]),f"Глава {x['chapter']}, часть {x['part']} · {x['title']}",x["summary"],800)
     for x in data.get("episodes",[])[:4]:

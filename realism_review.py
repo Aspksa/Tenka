@@ -437,6 +437,39 @@ def _planning_checks(segments,records):
     return out
 
 
+def _auto_contact_findings(text,candidates,prior,manual):
+    """Only compare accepted literal cues with equally narrow present cues.
+
+    Never turn an inferred subject or a quoted encounter into established knowledge.
+    Author annotations and actual structured exposure remain separate.
+    """
+    found=[];seen=set()
+    for kind,label,start,end,detail in candidates:
+        if kind!='contact' or not detail.get('first_explicit'):continue
+        quote=text[start:end]
+        if any(f['kind']=='first-contact' and f.get('excerpt')==quote for f in manual):continue
+        who=_word_phrase(detail.get('character_name',''));term=_word_phrase(detail.get('concept',''));mode=detail.get('mode')
+        if not who or not term or not mode:continue
+        matches=[]
+        for old in prior:
+            other=old.get('details',{});old_who=_word_phrase(other.get('character_name',''));old_term=_word_phrase(other.get('concept',''))
+            id1,id2=detail.get('character_id'),other.get('character_id')
+            same_person=id1==id2 if id1 is not None and id2 is not None else who==old_who
+            if same_person and _term_variants(term)&_term_variants(old_term) and mode==other.get('mode'):
+                matches.append(old)
+        if not matches or (who,term,mode) in seen:continue
+        seen.add((who,term,mode))
+        # Prefer an explicit author decision and exact identity over an unresolved name.
+        old=max(matches,key=lambda r:(bool(r.get('annotation_confirmed')),r.get('details',{}).get('character_id') is not None,*_part_order(r)))
+        source=dict(old['source']);source.update(record_id=old['id'],label='Автопамять · '+source.get('label','Принятая часть'),excerpt=old['excerpt'],provenance='literal_hint')
+        verified=bool(old.get('annotation_confirmed') and detail.get('character_id') is not None and old.get('details',{}).get('character_id')==detail.get('character_id'))
+        message=(f"В ранее принятом тексте найдено буквальное совпадение участника «{detail['character_name']}», понятия «{detail['concept']}» и этапа знакомства ({MODE_LABELS.get(mode,'неуточнённый контакт')}). "
+                 "Новая сцена снова содержит указание на первый раз. Проверь повтор: цитата является подсказкой памяти, а не установлением личности или знания.")
+        found.append(_finding('auto-memory-first-contact',17,'warning' if verified else 'hint',quote,message,source,evidence='accepted-literal-hint'))
+        if len(found)>=6:break
+    return found
+
+
 class RealismReviewMixin:
     def realism_review(self,novel_id,part_id,text=None):
         # Lazy import avoids the dependency cycle: novel's preview also imports
@@ -444,7 +477,7 @@ class RealismReviewMixin:
         from scene_craft import (_canon_findings,_metrics,_repeat_lines,_repeat_phrases,
                                  _prior_repeats,_rhythm)
         with self.lock,self.db() as c:
-            c.execute("BEGIN")
+            c.execute("BEGIN IMMEDIATE")
             novel=self._novel(c,novel_id)
             p=self._part(c,novel_id,part_id)
             if text is None:
@@ -462,12 +495,17 @@ class RealismReviewMixin:
                          if r.get("active") and r.get("part_id")==part_id]
             life,world,_=self._life_project(c,novel_id,before)
             canon=_canon_findings(c,self,novel,p)
+            self.auto_memory_backfill(c,novel,p,limit=5)
+            auto_prior=self.auto_memory_contacts(c,novel,p)
+            auto_vocab=self._auto_vocab(c,novel_id,before);raw_canon,_=self._canon(c,novel,before)
+            auto_current=self._auto_lexical(text,auto_vocab,raw_canon) if auto_prior else []
             previous=c.execute("""SELECT id,chapter,part,body FROM novel_parts WHERE novel_id=?
                 AND status='accepted' AND (chapter<? OR (chapter=? AND part<?))
                 ORDER BY chapter DESC,part DESC LIMIT 1""",(novel_id,p["chapter"],p["chapter"],p["part"])).fetchone()
         metrics,lines,sentences,lengths,paragraphs=_metrics(text)
         segments=_segments(text)
         found,stats=_encounter_checks(segments,records,world)
+        auto_found=_auto_contact_findings(text,auto_current,auto_prior,found)
         continuity,cts=_continuity_checks(segments,records,current,life,world)
         planned=_planning_checks(segments,records)
         style=(_repeat_lines(lines)+_repeat_phrases(text)+
@@ -490,13 +528,13 @@ class RealismReviewMixin:
                            20:{"calendar","scene_time","place"},21:{"causality","relationship_consequence"}}
         for item in criteria:
             item["records_available"]=sum(r["kind"] in record_categories.get(item["id"],set()) for r in records)
-        total=canon+found+continuity+planned+style
+        total=canon+found+auto_found+continuity+planned+style
         return {"novel_id":novel_id,"part_id":part_id,"revision":p["revision"],
                 "metrics":{**metrics,**stats,**cts,"records_checked":len(records),
-                           "criteria_total":len(criteria),"finding_count":len(total)},
+                           "criteria_total":len(criteria),"auto_contacts_checked":len(auto_prior),"finding_count":len(total)},
                 "findings":total[:MAX_FINDINGS],"criteria":criteria,
                 "note":"Локальные сигналы по 23 ориентирам, не оценка художественного качества и не полная смысловая проверка. "
                        "Проверяются буквальные повторы, явные поля канона и доступные записи. Имя ищется буквально, термины — буквально и по ограниченным регулярным формам множественного числа; фрагменты с несколькими персонажами или понятиями пропускаются. "
-                       "Прежний слух или наблюдение не равны первому вкусу или освоенному навыку. "
+                       "Автопамять ищет буквальные совпадения первого знакомства в принятых фрагментах; неподтверждённое — подсказка, а не факт. Прежний слух или наблюдение не равны первому вкусу или освоенному навыку. "
                        "Отсутствие сведений означает «не подтверждено», а не ошибку. Для смыслового разбора "
                        "используй существующий режим «Разбор» с явным подтверждением Cloud.ru."}
